@@ -291,6 +291,60 @@ On first start, an existing `backend/config/persona.json` is converted into a me
 
 ---
 
+## Using It on a Phone
+
+The phone is only a client. It needs a computer (Mac or PC) on the same Wi-Fi running the server and the model.
+
+### Which option fits you
+
+| Your phone | Your computer | Easiest option | Native app possible? |
+|------------|---------------|----------------|----------------------|
+| iPhone | Mac | Web chat, or native app via Xcode | Yes, with a free Apple ID (reinstall every 7 days) |
+| iPhone | Windows PC | Web chat | No. Building an iOS app requires a Mac. |
+| Android | Mac | Web chat, or native app | Yes, no account needed |
+| Android | Windows PC | Web chat, or native app | Yes, no account needed |
+
+### Option 1: Web chat in the phone's browser (any phone, nothing to install)
+
+1. Start the server on your computer.
+2. Find the computer's local address (see [Finding your computer's address](#finding-your-computers-address)).
+3. On the phone, open `http://<computer address>:8000/chat` in Safari or Chrome.
+4. Optional: use **Add to Home Screen** from the browser's share or menu button to get an app-style icon.
+
+You get the character picker, portraits, director's notes and **Play voice**. There is no hold-to-speak button, but the phone keyboard's dictation key works for speaking your message.
+
+### Option 2: Native iPhone app (needs a Mac)
+
+No paid developer account is needed to run it on your own iPhone:
+
+- You need a Mac with Xcode and Flutter, and a cable to install the app.
+- Sign in to Xcode with your own free Apple ID and select it as the signing team.
+- The app stops opening after 7 days and must be reinstalled from Xcode.
+- On the phone, turn on Developer Mode and trust your certificate (steps under [iOS Device Setup](#ios-device-setup)).
+
+To give the app to people who have no Mac, the publisher needs the paid Apple Developer Program ($99 a year) and distributes through TestFlight or the App Store. The people installing it then need no account.
+
+### Option 3: Native Android app (Mac, Windows or Linux)
+
+No account of any kind is needed:
+
+1. Install Flutter and Android Studio on your computer.
+2. Build the app:
+   ```bash
+   cd mobile
+   flutter pub get
+   flutter build apk --release
+   ```
+3. Copy `build/app/outputs/flutter-apk/app-release.apk` to the phone (USB, email or a shared drive) and open it.
+4. Allow **Install unknown apps** when Android asks.
+
+The APK can be shared with anyone. Or, with the phone connected by USB and USB debugging on, run `flutter run` to install directly.
+
+### Windows PC notes
+
+- The first time the server starts, Windows Defender Firewall asks whether to allow Python on your network. Choose **Private networks**, or phones will not be able to connect.
+- Make sure the Wi-Fi network is set to **Private** in Windows network settings.
+
 ## Mobile App (Flutter)
 
 The mobile client is located in the `/mobile` directory.
@@ -298,16 +352,7 @@ The mobile client is located in the `/mobile` directory.
 ### Prerequisites
 
 - [Flutter SDK](https://flutter.dev/docs/get-started/install) (3.0+)
-- Xcode (for iOS, deployment target iOS 15 or later) or Android Studio (for Android)
-
-### Platform Requirements
-
-| Platform | Developer Account | Distribution |
-|----------|------------------|--------------|
-| **iOS** | Apple ID required (free or paid) | Free: 7-day limit, self-install only. Paid ($99/yr): TestFlight, App Store |
-| **Android** | None required | APK can be shared freely |
-
-> **Note:** For iOS, each user installing via Xcode needs their own Apple ID. For wider distribution, consider TestFlight (requires paid Apple Developer account) or focus on Android.
+- Xcode (for iOS, deployment target iOS 15 or later; Mac only) or Android Studio (for Android; Mac, Windows or Linux)
 
 ### Setup
 
@@ -382,17 +427,20 @@ Before running on an Android device:
 3. Enter your computer's local network IP address
 4. If you have more than one character, tap the masks icon in the top bar to switch
 
-**Finding your Mac's IP:**
+#### Finding your computer's address
+
+**Mac:**
 ```bash
-# Run this command on your Mac
 ipconfig getifaddr en0
 ```
 
-Or visit `http://localhost:8000/dashboard` and go to the **Client App** tab - the server IP is displayed there with a copy button.
+**Windows:** run `ipconfig` in Command Prompt and use the **IPv4 Address** of your Wi-Fi adapter.
+
+Or visit `http://localhost:8000/dashboard` on the computer and open the **Client App** tab: the server address is displayed there with a copy button.
 
 **Example:** `http://192.168.1.50:8000`
 
-**Important:** Do NOT use `localhost` or `127.0.0.1` on physical devices - these refer to the device itself, not your Mac.
+**Important:** Do NOT use `localhost` or `127.0.0.1` on a phone. Those refer to the phone itself, not your computer.
 
 ---
 
