@@ -32,7 +32,7 @@ This project began as the Neurolous griefbot. That use is still fully supported 
 - **Voice:** each character can speak in its own cloned voice (optional)
 - **Reasoning model:** uses Gemma 4, which thinks privately before it speaks
 - **Complete privacy:** runs offline on your own hardware. No cloud. No data leaves your device.
-- **Web and mobile:** browser chat plus an iOS/Android companion app
+- **Browser first:** everything works in a web browser on your own computer; an iOS/Android companion app is optional
 
 ### The Neurolous Ecosystem
 
@@ -218,6 +218,8 @@ The server starts on `http://localhost:8000`.
 
 ### Access the Application
 
+**You do not need a phone.** Everything runs in a web browser on the same computer as the server: open `http://localhost:8000/chat` in Chrome, Safari, Edge or Firefox and start talking. The phone options further down are optional extras.
+
 | URL | Description |
 |-----|-------------|
 | `http://localhost:8000` | Home page |
@@ -292,6 +294,8 @@ On first start, an existing `backend/config/persona.json` is converted into a me
 ---
 
 ## Using It on a Phone
+
+**This is optional.** The simplest way to use Neurolous is in the browser on the computer that runs it, at `http://localhost:8000/chat`, with no phone and no app to install. Read on only if you also want to chat from a phone.
 
 The phone is only a client. It needs a computer (Mac or PC) on the same Wi-Fi running the server and the model.
 
