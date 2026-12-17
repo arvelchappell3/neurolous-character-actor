@@ -47,6 +47,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isVoiceLoading = false;
   int? _playingIndex;
   String _backendUrl = "http://192.168.1.X:8000";
+  List<Map<String, String>> _characters = [];
+  String? _characterId;
+  String _characterName = "Neurolous";
 
   @override
   void initState() {
@@ -83,14 +86,82 @@ class _ChatScreenState extends State<ChatScreen> {
       _backendUrl = prefs.getString('backend_ip') ?? "http://192.168.1.X:8000";
       _ipController.text = _backendUrl;
     });
-    // Load chat history after settings are loaded
-    _loadHistory();
+    // Load the cast, then the chosen character's history
+    await _loadCharacters();
   }
+
+  /// Fetch the cast from the backend and pick the last-used or active character.
+  Future<void> _loadCharacters() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final response = await http
+          .get(Uri.parse('$_backendUrl/api/characters'))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final List<dynamic> cast = jsonDecode(response.body);
+        final characters = cast
+            .map((c) => {
+                  "id": c['id'].toString(),
+                  "name": c['name'].toString(),
+                  "active": c['active'] == true ? "1" : "",
+                  "avatar": c['has_avatar'] == true ? "1" : "",
+                })
+            .toList();
+        final saved = prefs.getString('character_id');
+        Map<String, String>? chosen;
+        for (final c in characters) {
+          if (c['id'] == saved) chosen = c;
+        }
+        if (chosen == null) {
+          for (final c in characters) {
+            if (c['active'] == "1") chosen = c;
+          }
+        }
+        if (chosen == null && characters.isNotEmpty) chosen = characters.first;
+        setState(() {
+          _characters = characters;
+          _characterId = chosen?['id'];
+          _characterName = chosen?['name'] ?? "Neurolous";
+        });
+      }
+    } catch (e) {
+      debugPrint("Failed to load characters: $e");
+    }
+    await _loadHistory();
+  }
+
+  Future<void> _selectCharacter(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('character_id', id);
+    await _audioPlayer.stop();
+    setState(() {
+      _characterId = id;
+      _characterName =
+          _characters.firstWhere((c) => c['id'] == id)['name'] ?? "Neurolous";
+      _messages.clear();
+    });
+    await _loadHistory();
+  }
+
+  /// Portrait URL for the chosen character, or null if it has none.
+  String? get _avatarUrl {
+    for (final c in _characters) {
+      if (c['id'] == _characterId && c['avatar'] == "1") {
+        return '$_backendUrl/api/characters/${Uri.encodeComponent(c['id']!)}/avatar';
+      }
+    }
+    return null;
+  }
+
+  /// Query string that scopes a request to the chosen character.
+  String get _characterQuery => _characterId == null
+      ? ''
+      : 'character_id=${Uri.encodeComponent(_characterId!)}';
 
   Future<void> _loadHistory() async {
     try {
       final response = await http.get(
-        Uri.parse('$_backendUrl/api/history'),
+        Uri.parse('$_backendUrl/api/history?$_characterQuery'),
       ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
@@ -130,8 +201,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _backendUrl = _ipController.text;
       _messages.clear();
     });
-    // Reload history with new backend URL
-    _loadHistory();
+    // Reload the cast and history from the new backend URL
+    _loadCharacters();
     if (mounted) Navigator.pop(context);
   }
 
@@ -164,7 +235,10 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final response = await http.post(
         Uri.parse('$_backendUrl/chat/text'),
-        body: {'message': text},
+        body: {
+          'message': text,
+          if (_characterId != null) 'character_id': _characterId!,
+        },
       );
 
       if (response.statusCode == 200) {
@@ -203,7 +277,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       await _audioPlayer.stop();
       String audioUrl =
-          '$_backendUrl/voice/generate?text=${Uri.encodeComponent(text)}';
+          '$_backendUrl/voice/generate?text=${Uri.encodeComponent(text)}&$_characterQuery';
 
       debugPrint("Playing audio from: $audioUrl");
       await _audioPlayer.play(UrlSource(audioUrl));
@@ -405,9 +479,26 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          "Neurolous",
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_avatarUrl != null) ...[
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: Colors.white,
+                backgroundImage: NetworkImage(_avatarUrl!),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                _characterName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
         ),
         centerTitle: true,
         flexibleSpace: Container(
@@ -418,10 +509,23 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ),
         actions: [
+          if (_characters.length > 1)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.theater_comedy, color: Colors.white),
+              tooltip: "Switch Character",
+              onSelected: _selectCharacter,
+              itemBuilder: (context) => _characters
+                  .map((c) => CheckedPopupMenuItem<String>(
+                        value: c['id'],
+                        checked: c['id'] == _characterId,
+                        child: Text(c['name'] ?? ''),
+                      ))
+                  .toList(),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
-            onPressed: _loadHistory,
-            tooltip: "Reload History",
+            onPressed: _loadCharacters,
+            tooltip: "Reload",
           ),
           IconButton(
             icon: const Icon(Icons.settings, color: Colors.white),

@@ -184,7 +184,7 @@ start_ollama() {
 pull_models() {
     info "Checking required Ollama models..."
 
-    MODELS=("gemma3:4b-it-qat" "nomic-embed-text")
+    MODELS=("gemma4:e2b-it-qat" "nomic-embed-text")
     for model in "${MODELS[@]}"; do
         if ollama list 2>/dev/null | grep -q "$(echo "$model" | cut -d: -f1)"; then
             success "Model already pulled: $model"
@@ -228,22 +228,15 @@ setup_backend() {
     success "All Python dependencies installed."
 }
 
-# --- Create example config if missing --------------------------------------
+# --- Report character setup          --------------------------------------
 ensure_config() {
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    CONFIG_FILE="$SCRIPT_DIR/backend/config/persona.json"
-    EXAMPLE_FILE="$SCRIPT_DIR/backend/config/persona.example.json"
-
-    if [ ! -f "$CONFIG_FILE" ]; then
-        if [ -f "$EXAMPLE_FILE" ]; then
-            cp "$EXAMPLE_FILE" "$CONFIG_FILE"
-            info "Created persona.json from example template."
-            info "Edit it at: $CONFIG_FILE"
-        else
-            warn "No persona.json found. Configure via Admin panel at http://localhost:8000/admin"
-        fi
+    if [ -d "$SCRIPT_DIR/backend/characters" ] && [ -n "$(ls -A "$SCRIPT_DIR/backend/characters" 2>/dev/null)" ]; then
+        success "Existing characters found."
+    elif [ -f "$SCRIPT_DIR/backend/config/persona.json" ]; then
+        info "Found a persona from an older version. It will be converted to a character on first start."
     else
-        success "Persona config found."
+        info "A starter character will be created on first start. Build your cast at http://localhost:8000/admin"
     fi
 }
 

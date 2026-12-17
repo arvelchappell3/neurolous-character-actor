@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neurolous | Characters</title>
+    <link rel="icon" type="image/png" href="/static/icon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .neurolous-gradient { background: linear-gradient(135deg, #06b6d4 0%, #4f46e5 100%); }
+        .field { width: 100%; border: 1px solid #cbd5e1; padding: 0.5rem; border-radius: 0.375rem; font-size: 0.875rem; }
+        .field:focus { outline: none; box-shadow: 0 0 0 2px #6366f1; }
+        label.lbl { display: block; font-size: 0.875rem; font-weight: 700; color: #334155; }
+        .hint { font-size: 0.75rem; color: #64748b; margin-bottom: 0.25rem; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between items-center h-16">
+                <div class="flex items-center gap-3">
+                    <img src="/static/icon.png" alt="N" class="w-8 h-8 rounded-lg object-cover" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden')">
+                    <div class="w-8 h-8 rounded-lg neurolous-gradient flex items-center justify-center text-white font-bold hidden">N</div>
+                    <span class="text-xl font-bold tracking-tight">Neurolous<span class="text-slate-400 font-normal">Admin</span></span>
+                </div>
+                <nav class="flex space-x-6 items-center">
+                    <a href="/" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Home</a>
+                    <a href="/dashboard" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Dashboard</a>
+                    <a href="/admin" class="text-indigo-600 font-bold px-1 py-2 text-sm border-b-2 border-indigo-600">Admin</a>
+                    <a href="/chat" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Chat</a>
+                </nav>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-6 grid grid-cols-1 md:grid-cols-4 gap-6">
+
+        <!-- Cast list -->
+        <aside class="md:col-span-1 space-y-4">
+            <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+                <h2 class="font-bold text-gray-400 uppercase text-xs mb-3">Cast</h2>
+                <ul id="cast-list" class="space-y-1"></ul>
+            </div>
+            <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 space-y-2">
+                <h2 class="font-bold text-gray-400 uppercase text-xs">New character</h2>
+                <select id="template-select" class="field"></select>
+                <p id="template-description" class="hint"></p>
+                <button id="create-btn" class="w-full bg-indigo-600 text-white py-2 rounded font-bold text-sm hover:bg-indigo-700">Create from template</button>
+            </div>
+            <div class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 space-y-2">
+                <h2 class="font-bold text-gray-400 uppercase text-xs">Engine</h2>
+                <label class="lbl" for="set-model">Ollama model</label>
+                <input id="set-model" class="field">
+                <label class="lbl" for="set-history">Turns remembered</label>
+                <input id="set-history" type="number" min="0" max="50" class="field">
+                <label class="lbl" for="set-context">Context length (tokens)</label>
+                <input id="set-context" type="number" min="2048" max="131072" step="1024" class="field">
+                <label class="flex items-center gap-2 text-sm text-slate-700">
+                    <input id="set-thinking" type="checkbox"> Think before speaking
+                </label>
+                <button id="settings-btn" class="w-full bg-slate-700 text-white py-2 rounded font-bold text-sm hover:bg-slate-800">Save engine settings</button>
+            </div>
+        </aside>
+
+        <!-- Character sheet -->
+        <section class="md:col-span-3 space-y-6">
+            <div id="notice" class="hidden p-3 rounded text-sm font-medium"></div>
+
+            <div class="bg-amber-50 border-l-4 border-amber-500 p-3 rounded text-sm text-amber-800">
+                <strong>Rights required:</strong> only portray a real person, living or dead, if you hold the rights to their voice, writings and likeness. Characters are AI performances and should be presented as such.
+            </div>
+
+            <div id="empty-state" class="hidden bg-white p-8 rounded-lg shadow-sm border border-gray-200 text-center text-slate-500">
+                No characters yet. Create one from a template on the left.
+            </div>
+
+            <form id="sheet-form" class="hidden bg-white p-6 rounded-lg shadow-sm border border-gray-200 space-y-5">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <img id="sheet-avatar" alt="" class="hidden w-14 h-14 rounded-full object-cover object-top border border-slate-200">
+                        <h1 class="text-2xl font-bold text-slate-800">Character sheet</h1>
+                    </div>
+                    <div class="flex gap-2">
+                        <button type="button" id="activate-btn" class="px-3 py-2 rounded text-sm font-bold border border-indigo-600 text-indigo-600 hover:bg-indigo-50">Make active</button>
+                        <button type="button" id="delete-btn" class="px-3 py-2 rounded text-sm font-bold border border-red-500 text-red-600 hover:bg-red-50">Delete</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div><label class="lbl" for="f-name">Name</label><input id="f-name" name="name" class="field" required></div>
+                    <div><label class="lbl" for="f-kind">Kind</label>
+                        <select id="f-kind" name="kind" class="field">
+                            <option value="original">Original character</option>
+                            <option value="fictional">Fictional character</option>
+                            <option value="historical">Historical figure</option>
+                            <option value="memorial">Memorial</option>
+                        </select>
+                    </div>
+                </div>
+                <div><label class="lbl" for="f-role">Role</label><p class="hint">One line: who this character is.</p><input id="f-role" name="role" class="field"></div>
+                <div><label class="lbl" for="f-backstory">Backstory</label><p class="hint">Life history, key events, achievements.</p><textarea id="f-backstory" name="backstory" rows="3" class="field"></textarea></div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div><label class="lbl" for="f-personality">Personality</label><p class="hint">Temperament, habits, quirks.</p><textarea id="f-personality" name="personality" rows="3" class="field"></textarea></div>
+                    <div><label class="lbl" for="f-speech_style">Speech style</label><p class="hint">Vocabulary, rhythm, catchphrases.</p><textarea id="f-speech_style" name="speech_style" rows="3" class="field"></textarea></div>
+                    <div><label class="lbl" for="f-worldview">Worldview</label><p class="hint">Beliefs, values, philosophy.</p><textarea id="f-worldview" name="worldview" rows="3" class="field"></textarea></div>
+                    <div><label class="lbl" for="f-motivations">Motivations</label><p class="hint">What they want and what they fear.</p><textarea id="f-motivations" name="motivations" rows="3" class="field"></textarea></div>
+                    <div><label class="lbl" for="f-situation">Current situation</label><p class="hint">Where and when they are right now.</p><textarea id="f-situation" name="situation" rows="3" class="field"></textarea></div>
+                    <div><label class="lbl" for="f-knowledge_limits">Knowledge limits</label><p class="hint">What they would not know about.</p><textarea id="f-knowledge_limits" name="knowledge_limits" rows="3" class="field"></textarea></div>
+                    <div class="md:col-span-2"><label class="lbl" for="f-boundaries">Boundaries</label><p class="hint">Topics they will not discuss. They decline in character and move on.</p><textarea id="f-boundaries" name="boundaries" rows="2" class="field"></textarea></div>
+                </div>
+                <div><label class="lbl" for="f-example_lines">Example lines</label><p class="hint">Things the character would actually say, one per line. These set the voice more than anything else.</p><textarea id="f-example_lines" name="example_lines" rows="4" class="field"></textarea></div>
+
+                <div class="pt-4 border-t space-y-3">
+                    <h3 class="font-bold text-gray-400 uppercase text-xs">Scene partner (you)</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div><label class="lbl" for="f-user_name">Your name</label><input id="f-user_name" name="user_name" class="field"></div>
+                        <div><label class="lbl" for="f-user_nickname">What they call you</label><input id="f-user_nickname" name="user_nickname" class="field"></div>
+                        <div><label class="lbl" for="f-relationship">Who you are to them</label><input id="f-relationship" name="relationship" class="field"></div>
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full bg-indigo-600 text-white py-3 rounded-lg font-bold hover:bg-indigo-700 transition">Save character</button>
+            </form>
+
+            <div id="knowledge" class="hidden bg-white p-6 rounded-lg shadow-sm border border-gray-200 scroll-mt-20">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <h2 class="text-xl font-bold text-slate-800">Knowledge base</h2>
+                    <span id="kb-status" class="text-xs text-slate-500"></span>
+                </div>
+                <p class="hint mb-3">What the character remembers. During a conversation the most relevant entries are recalled as the character's own memories.</p>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    <div class="lg:col-span-2">
+                        <div id="kb-tabs" class="flex flex-wrap gap-2 mb-3"></div>
+                        <p id="kb-hint" class="hint"></p>
+                        <textarea id="kb-text" rows="13" class="field font-mono" spellcheck="true"></textarea>
+                        <div class="flex items-center justify-between mt-3">
+                            <span id="kb-count" class="text-xs text-slate-500"></span>
+                            <button type="button" id="kb-save" class="bg-indigo-600 text-white px-5 py-2 rounded font-bold text-sm hover:bg-indigo-700">Save knowledge</button>
+                        </div>
+                    </div>
+                    <div class="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                        <h3 class="font-bold text-gray-400 uppercase text-xs mb-2">How to write it</h3>
+                        <ul id="kb-guide" class="list-disc pl-4 space-y-2 text-sm text-slate-600"></ul>
+                    </div>
+                </div>
+            </div>
+
+            <div id="assets" class="hidden bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                <h2 class="text-xl font-bold mb-4 text-slate-800">Portrait, voice and bulk uploads</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <form class="upload bg-slate-100 p-4 rounded-lg border border-slate-200" data-url="avatar" data-label="portrait">
+                        <h3 class="font-bold mb-1 text-slate-700">Portrait (PNG/JPEG/WebP)</h3>
+                        <p class="hint">Shown beside the character in chat. Use only images you have the rights to.</p>
+                        <input type="file" name="file" accept=".png,.jpg,.jpeg,.webp,image/*" required class="mb-3 block text-sm w-full bg-white border p-1 rounded">
+                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Upload portrait</button>
+                    </form>
+                    <form class="upload bg-slate-100 p-4 rounded-lg border border-slate-200" data-url="/admin/upload_csv" data-label="facts">
+                        <h3 class="font-bold mb-1 text-slate-700">Facts (CSV)</h3>
+                        <p class="hint">Bulk import. Columns: text_chunk, year (optional). Replaces earlier CSV facts.</p>
+                        <input type="file" name="file" accept=".csv" required class="mb-3 block text-sm w-full bg-white border p-1 rounded">
+                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Ingest CSV</button>
+                    </form>
+                    <form class="upload bg-slate-100 p-4 rounded-lg border border-slate-200" data-url="/admin/upload_document" data-label="passages">
+                        <h3 class="font-bold mb-1 text-slate-700">Writings (PDF/TXT)</h3>
+                        <p class="hint">Long sources: scripts, books, journals, letters. Replaces earlier uploads.</p>
+                        <input type="file" name="file" accept=".pdf,.txt" required class="mb-3 block text-sm w-full bg-white border p-1 rounded">
+                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Ingest document</button>
+                    </form>
+                    <form class="upload bg-slate-100 p-4 rounded-lg border border-slate-200" data-url="voice" data-label="voice sample">
+                        <h3 class="font-bold mb-1 text-slate-700">Voice sample (WAV)</h3>
+                        <p class="hint" id="voice-status">About 7 seconds of clear speech.</p>
+                        <input type="file" name="file" accept=".wav,audio/wav" required class="mb-3 block text-sm w-full bg-white border p-1 rounded">
+                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Upload voice</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const FIELDS = ['name', 'kind', 'role', 'backstory', 'personality', 'speech_style', 'worldview',
+                        'motivations', 'situation', 'knowledge_limits', 'boundaries', 'example_lines',
+                        'user_name', 'user_nickname', 'relationship'];
+        let cast = [];
+        let templates = [];
+        let selectedId = null;
+
+        const $ = (id) => document.getElementById(id);
+
+        function notify(text, ok = true) {
+            const el = $('notice');
+            el.textContent = text;
+            el.className = 'p-3 rounded text-sm font-medium ' + (ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800');
+            if (ok) setTimeout(() => el.classList.add('hidden'), 4000);
+        }
+
+        async function api(url, options = {}) {
+            const response = await fetch(url, options);
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(body.detail || 'Request failed');
+            return body;
+        }
+
+        const sendJson = (url, method, data) =>
+            api(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+
+        async function loadCast(selectId) {
+            cast = await api('/api/characters');
+            const list = $('cast-list');
+            list.replaceChildren();
+            cast.forEach(c => {
+                const item = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'w-full text-left px-3 py-2 rounded text-sm hover:bg-slate-100 flex items-center gap-2';
+                if (c.has_avatar) {
+                    const img = document.createElement('img');
+                    img.src = '/api/characters/' + encodeURIComponent(c.id) + '/avatar';
+                    img.alt = '';
+                    img.className = 'w-6 h-6 rounded-full object-cover object-top';
+                    btn.appendChild(img);
+                }
+                btn.appendChild(document.createTextNode(c.name + (c.active ? '  (active)' : '')));
+                btn.dataset.id = c.id;
+                btn.onclick = () => selectCharacter(c.id);
+                item.appendChild(btn);
+                list.appendChild(item);
+            });
+            const wanted = selectId || selectedId;
+            const next = cast.find(c => c.id === wanted) || cast.find(c => c.active) || cast[0];
+            if (next) {
+                await selectCharacter(next.id);
+            } else {
+                selectedId = null;
+                ['sheet-form', 'knowledge', 'assets'].forEach(id => $(id).classList.add('hidden'));
+                $('empty-state').classList.remove('hidden');
+            }
+        }
+
+        async function selectCharacter(id) {
+            const c = await api('/api/characters/' + encodeURIComponent(id));
+            selectedId = id;
+            FIELDS.forEach(f => {
+                $('f-' + f).value = f === 'example_lines' ? (c[f] || []).join('\n') : (c[f] || '');
+            });
+            $('voice-status').textContent = c.has_voice
+                ? 'A voice sample is set. Upload another to replace it.'
+                : 'About 7 seconds of clear speech.';
+            const isActive = (cast.find(x => x.id === id) || {}).active;
+            $('activate-btn').classList.toggle('hidden', !!isActive);
+            document.querySelectorAll('#cast-list button').forEach(b => {
+                b.classList.toggle('bg-indigo-50', b.dataset.id === id);
+                b.classList.toggle('font-bold', b.dataset.id === id);
+            });
+            $('empty-state').classList.add('hidden');
+            ['sheet-form', 'knowledge', 'assets'].forEach(el => $(el).classList.remove('hidden'));
+            const avatar = $('sheet-avatar');
+            avatar.classList.toggle('hidden', !c.has_avatar);
+            if (c.has_avatar) avatar.src = '/api/characters/' + encodeURIComponent(id) + '/avatar?t=' + Date.now();
+            await loadKnowledge();
+        }
+
+        $('sheet-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const data = {};
+            FIELDS.forEach(f => { data[f] = $('f-' + f).value; });
+            try {
+                await sendJson('/api/characters/' + encodeURIComponent(selectedId), 'PUT', data);
+                notify('Character saved.');
+                await loadCast();
+            } catch (err) { notify(err.message, false); }
+        });
+
+        $('activate-btn').addEventListener('click', async () => {
+            try {
+                await api('/api/characters/' + encodeURIComponent(selectedId) + '/activate', { method: 'POST' });
+                notify('This character is now active.');
+                await loadCast();
+            } catch (err) { notify(err.message, false); }
+        });
+
+        $('delete-btn').addEventListener('click', async () => {
+            const name = $('f-name').value;
+            if (!confirm('Delete "' + name + '"? This permanently removes the character sheet, memories, voice sample and conversation history.')) return;
+            try {
+                await api('/api/characters/' + encodeURIComponent(selectedId), { method: 'DELETE' });
+                selectedId = null;
+                notify('Character deleted.');
+                await loadCast();
+            } catch (err) { notify(err.message, false); }
+        });
+
+        $('create-btn').addEventListener('click', async () => {
+            try {
+                const created = await sendJson('/api/characters', 'POST', { template: $('template-select').value });
+                notify('Character created. Edit the sheet and save.');
+                await loadCast(created.id);
+            } catch (err) { notify(err.message, false); }
+        });
+
+        $('template-select').addEventListener('change', showTemplateDescription);
+        function showTemplateDescription() {
+            const t = templates.find(x => x.id === $('template-select').value);
+            $('template-description').textContent = t ? t.description : '';
+        }
+
+        document.querySelectorAll('form.upload').forEach(form => {
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const body = new FormData(form);
+                const isVoice = form.dataset.url === 'voice' || form.dataset.url === 'avatar';
+                const url = isVoice ? '/api/characters/' + encodeURIComponent(selectedId) + '/' + form.dataset.url : form.dataset.url;
+                if (!isVoice) body.append('character_id', selectedId);
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    const result = await api(url, { method: 'POST', body });
+                    notify(isVoice ? 'Saved the ' + form.dataset.label + '.' : 'Ingested ' + result.count + ' ' + form.dataset.label + '.');
+                    form.reset();
+                    if (isVoice) await selectCharacter(selectedId);
+                    else await loadKnowledge();
+                } catch (err) { notify(err.message, false); }
+                button.disabled = false;
+            });
+        });
+
+        // --- Knowledge base editor ---
+        let kb = null;
+        let kbCategory = 'timeline';
+
+        async function loadKnowledge() {
+            kb = await api('/api/characters/' + encodeURIComponent(selectedId) + '/knowledge');
+            const guide = $('kb-guide');
+            guide.replaceChildren();
+            kb.guide.forEach(line => {
+                const item = document.createElement('li');
+                item.textContent = line;
+                guide.appendChild(item);
+            });
+            if (!kb.categories[kbCategory]) kbCategory = 'timeline';
+            renderKnowledge();
+        }
+
+        function renderKnowledge() {
+            const tabs = $('kb-tabs');
+            tabs.replaceChildren();
+            Object.entries(kb.categories).forEach(([id, c]) => {
+                const tab = document.createElement('button');
+                tab.type = 'button';
+                tab.textContent = c.label + ' (' + c.entries + ')';
+                tab.className = 'px-3 py-1 rounded-full text-sm border ' +
+                    (id === kbCategory ? 'bg-indigo-600 text-white border-indigo-600 font-bold' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100');
+                tab.onclick = () => { kb.categories[kbCategory].text = $('kb-text').value; kbCategory = id; renderKnowledge(); };
+                tabs.appendChild(tab);
+            });
+            const current = kb.categories[kbCategory];
+            $('kb-hint').textContent = current.hint;
+            $('kb-text').value = current.text;
+            $('kb-text').placeholder = current.placeholder;
+            $('kb-count').textContent = current.entries + (current.entries === 1 ? ' entry' : ' entries') + ' in ' + current.label.toLowerCase();
+            $('kb-status').textContent = kb.indexed ? 'Indexed for recall' : 'Will be indexed at the next conversation';
+        }
+
+        $('kb-save').addEventListener('click', async () => {
+            try {
+                const result = await sendJson(
+                    '/api/characters/' + encodeURIComponent(selectedId) + '/knowledge/' + kbCategory, 'PUT',
+                    { text: $('kb-text').value });
+                notify('Saved ' + result.entries + ' entries.' + (result.indexed ? '' : ' Indexing will finish when Ollama is running.'));
+                await loadKnowledge();
+            } catch (err) { notify(err.message, false); }
+        });
+
+        $('settings-btn').addEventListener('click', async () => {
+            try {
+                await sendJson('/api/settings', 'PUT', {
+                    model: $('set-model').value,
+                    history_turns: parseInt($('set-history').value, 10) || 0,
+                    thinking: $('set-thinking').checked,
+                    context_length: parseInt($('set-context').value, 10) || 8192,
+                });
+                notify('Engine settings saved.');
+            } catch (err) { notify(err.message, false); }
+        });
+
+        async function init() {
+            try {
+                templates = await api('/api/templates');
+                templates.forEach(t => {
+                    const option = document.createElement('option');
+                    option.value = t.id;
+                    option.textContent = t.label;
+                    $('template-select').appendChild(option);
+                });
+                showTemplateDescription();
+                const settings = await api('/api/settings');
+                $('set-model').value = settings.model;
+                $('set-history').value = settings.history_turns;
+                $('set-thinking').checked = settings.thinking;
+                $('set-context').value = settings.context_length;
+                await loadCast();
+                // /admin#knowledge or /admin#knowledge=stories jumps to the knowledge editor
+                if (location.hash.startsWith('#knowledge')) {
+                    const wanted = location.hash.split('=')[1];
+                    if (kb && kb.categories[wanted]) { kbCategory = wanted; renderKnowledge(); }
+                    $('knowledge').scrollIntoView();
+                }
+            } catch (err) { notify(err.message, false); }
+        }
+        init();
+    </script>
+</body>
+</html>

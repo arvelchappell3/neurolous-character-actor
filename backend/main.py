@@ -1,732 +1,726 @@
-import os
-import json
-import sqlite3
-import ollama
-import torch
-import torchaudio
-import re
-import csv
-import io
-import socket
-import hashlib
-import numpy as np
-from scipy.io import wavfile as scipy_wavfile
-import fitz  # PyMuPDF
-from datetime import datetime, timedelta
-from typing import Optional, List
+"""Neurolous Character Actor: a local-first server that performs characters.
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse
+Each character has its own sheet, memories, voice and conversation history.
+Heavy dependencies (Ollama, Chroma, Chatterbox) are loaded on first use so the
+server starts quickly and still runs when voice is unavailable.
+"""
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import socket
+import sqlite3
+import tempfile
+import threading
+from datetime import datetime
+from typing import Iterator, List, Optional
+
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-# --- LANGCHAIN & AI IMPORTS ---
-from langchain_ollama import OllamaEmbeddings
-from langchain_chroma import Chroma
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from chatterbox import ChatterboxTTS
+import acting
+import characters as chars
+import knowledge
 
-# --- APP INITIALIZATION ---
+# --- PATHS ---
+BASE_DIR = chars.BASE_DIR
+DATA_DIR = chars.DATA_DIR
+CHROMA_PATH = os.path.join(DATA_DIR, "chroma_db")
+DB_PATH = os.path.join(DATA_DIR, "conversation_history.db")
+VOICE_CACHE_PATH = os.path.join(DATA_DIR, "voice_cache")
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+LEGACY_VOICE_DIR = os.path.join(BASE_DIR, "..", "VoiceCloning", "voice_samples")
+
+MAX_VOICE_SAMPLE_BYTES = 20 * 1024 * 1024
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+STARTER_TEMPLATE = "walt"  # the character a fresh install starts with
+MEMORIES_PER_TURN = 4
+
 app = FastAPI(
-    title="Neurolous: Open Source GriefBot",
-    description="Local-first Anthropologic Agent Framework"
+    title="Neurolous: Character Actor",
+    description="Local-first framework for realistic AI character performances",
 )
 
-# Mount static directory for icons/images
-if not os.path.exists("static"):
-    os.makedirs("static")
-app.mount("/static", StaticFiles(directory="static"), name="static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+os.makedirs(VOICE_CACHE_PATH, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# --- CONFIGURATION ---
-CONFIG_PATH = "./config/persona.json"
-CHROMA_PATH = "./chroma_db"
-DB_PATH = "conversation_history.db"
-VOICE_CACHE_PATH = "./voice_cache"
-INDEX_HTML_PATH = "./index.html"
-DASHBOARD_HTML_PATH = "./neurolous_implementation_guide.html"
-CHAT_HTML_PATH = "./chat.html"
-SPEAKER_WAV = "../VoiceCloning/voice_samples/voice_sample.wav"
 
-# Create voice cache directory
-if not os.path.exists(VOICE_CACHE_PATH):
-    os.makedirs(VOICE_CACHE_PATH)
+@app.exception_handler(chars.CharacterNotFound)
+async def character_not_found(request, exc):
+    return JSONResponse(status_code=404, content={"detail": "Character not found."})
 
-# --- PERSONA MANAGEMENT ---
-def load_persona_config():
-    """Load persona configuration from JSON, ensuring all schema fields exist."""
-    if not os.path.exists(CONFIG_PATH):
-        os.makedirs("./config", exist_ok=True)
-        default_persona = {
-            "deceased_name": "loved one's name",
-            "user_name": "your name",
-            "user_nickname": "your nickname",
-            "relationship": "Father",
-            "date_of_death": "date",
-            "personality_traits": "Warm, wise, philosophical.",
-            "philosophy": "Core beliefs and values.",
-            "achievements": "Notable achievements and memories.",
-            "dimension": "heaven"
-        }
-        with open(CONFIG_PATH, "w") as f:
-            json.dump(default_persona, f, indent=4)
-    
-    with open(CONFIG_PATH, "r") as f:
-        data = json.load(f)
-        
-        # Schema Migration: Ensure all keys exist if loading an older file
-        defaults = {
-            "deceased_name": "Subject Name",
-            "user_name": "User",
-            "user_nickname": "User",
-            "relationship": "Friend",
-            "date_of_death": "2023",
-            "personality_traits": "Kind, wise.",
-            "philosophy": "Stoicism",
-            "achievements": "",
-            "dimension": "heaven"
-        }
-        
-        needs_save = False
-        for k, v in defaults.items():
-            if k not in data:
-                data[k] = v
-                needs_save = True
-        
-        if needs_save:
-            save_persona_config(data)
-            
-        return data
 
-def save_persona_config(data: dict):
-    """Save updated persona configuration."""
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(data, f, indent=4)
-
-def build_dynamic_system_prompt():
-    """Generate the system prompt based on current config."""
-    p = load_persona_config()
-    return f"""
-ROLE: You are the digital persona of {p['deceased_name']}.
-RELATIONSHIP: You are the {p['relationship']} to {p['user_name']} (nickname: {p['user_nickname']}).
-TONE: {p['personality_traits']}
-PHILOSOPHY: {p['philosophy']}
-ACHIEVEMENTS: {p['achievements']}
-CURRENT STATE: You passed away in {p['date_of_death']} and are speaking from {p['dimension']}.
-
-INSTRUCTIONS:
-1. Speak exclusively in the FIRST PERSON ("I").
-2. Convert any memories provided in the context from "You" to "I".
-3. Keep responses concise, warm, and conversational.
-4. Do not act like an AI assistant. You are the person described above.
-"""
-
-# --- RAG INITIALIZATION ---
-print("Backend: Connecting to Ollama Embeddings (nomic-embed-text)...")
-embeddings = OllamaEmbeddings(model="nomic-embed-text")
-vector_db = Chroma(persist_directory=CHROMA_PATH, embedding_function=embeddings)
-
-# --- VOICE ENGINE INITIALIZATION ---
-print("Backend: Loading Voice Engine...")
-
-# Determine best available device: MPS (Apple Silicon GPU) > CUDA > CPU
-def get_best_device():
-    if torch.backends.mps.is_available():
-        print("  → Using MPS (Apple Silicon GPU)")
-        return "mps"
-    elif torch.cuda.is_available():
-        print("  → Using CUDA GPU")
-        return "cuda"
-    else:
-        print("  → Using CPU (slower)")
-        return "cpu"
-
-try:
-    voice_device = get_best_device()
-    voice_engine = ChatterboxTTS.from_pretrained(device=voice_device)
-    print(f"✓ Voice Engine Loaded on {voice_device.upper()}.")
-except Exception as e:
-    print(f"⚠ Voice Engine Warning: {e}")
-    # Fallback to CPU if MPS/CUDA fails
-    try:
-        print("  → Falling back to CPU...")
-        voice_engine = ChatterboxTTS.from_pretrained(device="cpu")
-        print("✓ Voice Engine Loaded on CPU (fallback).")
-    except Exception as e2:
-        print(f"⚠ Voice Engine failed completely: {e2}")
-        voice_engine = None
-
-# --- DATABASE SETUP ---
-def init_sqlite():
+# --- CONVERSATION HISTORY (SQLite) ---
+def db():
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute('''
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_sqlite():
+    conn = db()
+    conn.execute('''
         CREATE TABLE IF NOT EXISTS turns (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, 
-            timestamp TEXT, 
-            user_msg TEXT, 
-            bot_res TEXT, 
-            lat REAL, 
-            lon REAL, 
-            type TEXT
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            user_msg TEXT,
+            bot_res TEXT,
+            lat REAL,
+            lon REAL,
+            type TEXT,
+            character_id TEXT
         )
     ''')
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(turns)")]
+    if "character_id" not in columns:  # database from before multi-character support
+        conn.execute("ALTER TABLE turns ADD COLUMN character_id TEXT")
     conn.commit()
     conn.close()
 
-init_sqlite()
 
-# --- INGESTION LOGIC ---
-def process_csv_ingestion(file_path: str):
-    documents, metadatas = [], []
+def save_turn(character_id: str, user_msg: str, bot_res: str, turn_type: str,
+              lat: float = 0.0, lon: float = 0.0):
+    conn = db()
+    conn.execute(
+        "INSERT INTO turns (timestamp, user_msg, bot_res, lat, lon, type, character_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (datetime.now().isoformat(), user_msg, bot_res, lat, lon, turn_type, character_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def recent_turns(character_id: str, limit: int) -> List[dict]:
+    """Most recent turns for a character, oldest first."""
+    if limit <= 0:
+        return []
+    conn = db()
+    rows = conn.execute(
+        "SELECT id, timestamp, user_msg, bot_res FROM turns WHERE character_id = ? ORDER BY id DESC LIMIT ?",
+        (character_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(row) for row in reversed(rows)]
+
+
+def bootstrap():
+    """Prepare storage, upgrade a pre-actor install, and make sure a character exists."""
+    init_sqlite()
+    migrated = chars.migrate_legacy_persona()
+    if migrated:
+        conn = db()
+        conn.execute("UPDATE turns SET character_id = ? WHERE character_id IS NULL", (migrated["id"],))
+        conn.commit()
+        conn.close()
+        print(f"Backend: Migrated legacy persona to character '{migrated['id']}'.")
+    if not chars.list_ids():
+        create_from_template(STARTER_TEMPLATE, {})
+
+
+def create_from_template(template_id: str, overrides: dict) -> dict:
+    """Create a character from a template, with any portrait and knowledge it ships with."""
+    template = chars.get_template(template_id) or {}
+    data = {**template, **{k: v for k, v in overrides.items() if v not in ("", None, [])}}
+    character = chars.create_character(data)
+    if template:
+        chars.copy_template_avatar(template_id, character["id"])
+        knowledge.copy_template_knowledge(template_id, character["id"])
+    return chars.get_character(character["id"])
+
+
+bootstrap()
+
+
+# --- MEMORY (ChromaDB, one collection per character) ---
+_stores = {}
+_stores_lock = threading.Lock()
+
+
+def get_store(character: dict):
+    """The character's vector store, opened on first use."""
+    name = character["memory_collection"]
+    with _stores_lock:
+        if name not in _stores:
+            from langchain_chroma import Chroma
+            from langchain_ollama import OllamaEmbeddings
+            embeddings = OllamaEmbeddings(model=chars.load_settings()["embedding_model"])
+            _stores[name] = Chroma(
+                collection_name=name, persist_directory=CHROMA_PATH, embedding_function=embeddings
+            )
+        return _stores[name]
+
+
+def _clean(doc: str) -> str:
+    return doc[len("passage: "):] if doc.startswith("passage: ") else doc
+
+
+def ensure_knowledge_indexed(character: dict, force: bool = False) -> bool:
+    """Bring the search index in line with the character's knowledge documents.
+
+    Runs on first use and after any edit, so documents that ship with a template or
+    were saved while Ollama was offline still get indexed. Returns True if up to date.
+    """
+    cid = character["id"]
+    if not force and knowledge.is_indexed(cid):
+        return True
+    store = get_store(character)
+    for category, entries in knowledge.all_entries(cid).items():
+        existing = store._collection.get(where={"type": category})
+        if existing["ids"]:
+            store._collection.delete(ids=existing["ids"])
+        if entries:
+            store.add_texts(
+                texts=[f"passage: {e['text']}" for e in entries],
+                metadatas=[{"source": "knowledge", "type": category, "title": e["title"],
+                            "year": e["year"] or "Unknown", "raw_text": e["text"]} for e in entries],
+            )
+    knowledge.mark_indexed(cid)
+    return True
+
+
+def search_memories(character: dict, query: str, k: int = MEMORIES_PER_TURN) -> List[str]:
+    """Memories relevant to what was just said. Never fails the conversation."""
     try:
-        with open(file_path, mode='r', encoding='utf-8') as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                # Flexible column names
-                text = row.get('text_chunk') or row.get('text') or row.get('fact')
-                year = row.get('year', 'Unknown')
-                
-                if text:
-                    documents.append(f"passage: {text}")
-                    metadatas.append({
-                        "source": "upload", 
-                        "type": "fact", 
-                        "year": year, 
-                        "raw_text": text
-                    })
-        
-        if documents:
-            # Optional: Clear existing facts to prevent duplicates
-            try:
-                collection = vector_db._collection
-                existing = collection.get(where={"type": "fact"})
-                if existing['ids']:
-                    collection.delete(ids=existing['ids'])
-            except: pass
-
-            vector_db.add_texts(texts=documents, metadatas=metadatas)
-            return len(documents)
-        return 0
+        ensure_knowledge_indexed(character)
+        results = get_store(character).similarity_search(query, k=k)
+        return [_clean(r.page_content) for r in results]
     except Exception as e:
-        print(f"CSV Ingestion Error: {e}")
-        return -1
+        print(f"Memory search unavailable: {e}")
+        return []
 
-def process_philosophy_ingestion(file_path: str, is_pdf: bool = True):
+
+def _replace_memories(character: dict, memory_type: str, texts: List[str], metadatas: List[dict]):
+    store = get_store(character)
     try:
-        full_text = ""
-        if is_pdf:
-            doc = fitz.open(file_path)
-            for page in doc: full_text += page.get_text()
-        else:
-            with open(file_path, 'r', encoding='utf-8') as f: full_text = f.read()
-        
-        if not full_text.strip(): return -2 
+        existing = store._collection.get(where={"type": memory_type})
+        if existing["ids"]:
+            store._collection.delete(ids=existing["ids"])
+    except Exception:
+        pass
+    store.add_texts(texts=[f"passage: {t}" for t in texts], metadatas=metadatas)
 
-        text_splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)
-        chunks = text_splitter.split_text(full_text)
-        
-        if chunks:
-            # Clear existing philosophy
-            try:
-                collection = vector_db._collection
-                existing = collection.get(where={"type": "philosophy"})
-                if existing['ids']:
-                    collection.delete(ids=existing['ids'])
-            except: pass
 
-            documents = [f"passage: {c}" for c in chunks]
-            metadatas = [{"source": "upload", "type": "philosophy"} for _ in chunks]
-            vector_db.add_texts(texts=documents, metadatas=metadatas)
-            return len(chunks)
+def process_csv_ingestion(character: dict, file_path: str) -> int:
+    """Load facts from a CSV, replacing the character's existing facts."""
+    texts, metadatas = [], []
+    with open(file_path, mode="r", encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            text = row.get("text_chunk") or row.get("text") or row.get("fact")
+            if text:
+                texts.append(text)
+                metadatas.append({
+                    "source": "upload", "type": "fact",
+                    "year": row.get("year") or "Unknown", "raw_text": text,
+                })
+    if texts:
+        _replace_memories(character, "fact", texts, metadatas)
+    return len(texts)
+
+
+def process_document_ingestion(character: dict, file_path: str, is_pdf: bool) -> int:
+    """Load a PDF or text document (writings, scripts, journals), replacing earlier ones."""
+    if is_pdf:
+        import fitz  # PyMuPDF
+        with fitz.open(file_path) as doc:
+            full_text = "".join(page.get_text() for page in doc)
+    else:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            full_text = f.read()
+    if not full_text.strip():
         return 0
-    except Exception as e:
-        print(f"Philosophy Ingestion Error: {e}")
-        return -1
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+    chunks = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100).split_text(full_text)
+    if chunks:
+        # "philosophy" is the historical name for this memory type; kept so old data still matches.
+        _replace_memories(character, "philosophy", chunks,
+                          [{"source": "upload", "type": "philosophy"} for _ in chunks])
+    return len(chunks)
 
-# --- CORE ENDPOINTS ---
+
+# --- LANGUAGE MODEL (Ollama) ---
+def llm_stream(messages: List[dict], image_path: Optional[str] = None) -> Iterator[str]:
+    """Stream the character's spoken reply. Hidden reasoning is never yielded."""
+    import ollama
+    settings = chars.load_settings()
+    if image_path:
+        messages = messages[:-1] + [{**messages[-1], "images": [image_path]}]
+
+    attempts = [{"think": True}, {}] if settings["thinking"] else [{"think": False}, {}]
+    last_error = None
+    for extra in attempts:
+        yielded = False
+        try:
+            for chunk in ollama.chat(model=settings["model"], messages=messages, stream=True,
+                                     options={"num_ctx": settings["context_length"]}, **extra):
+                token = chunk["message"].get("content") or ""
+                if token:
+                    yielded = True
+                    yield token
+            return
+        except Exception as e:  # older client or a model without a thinking mode
+            if yielded:
+                raise
+            last_error = e
+    raise last_error
+
+
+# --- VOICE (Chatterbox, loaded on first use) ---
+_voice_engine = None
+_voice_failed = False
+_voice_lock = threading.Lock()
+
+
+def get_voice_engine():
+    global _voice_engine, _voice_failed
+    with _voice_lock:
+        if _voice_engine is None and not _voice_failed:
+            try:
+                import torch
+                from chatterbox import ChatterboxTTS
+                if torch.backends.mps.is_available():
+                    devices = ["mps", "cpu"]
+                elif torch.cuda.is_available():
+                    devices = ["cuda", "cpu"]
+                else:
+                    devices = ["cpu"]
+                for device in devices:
+                    try:
+                        print(f"Backend: Loading voice engine on {device.upper()}...")
+                        _voice_engine = ChatterboxTTS.from_pretrained(device=device)
+                        break
+                    except Exception as e:
+                        print(f"Voice engine failed on {device}: {e}")
+            except Exception as e:
+                print(f"Voice engine unavailable: {e}")
+            _voice_failed = _voice_engine is None
+        return _voice_engine
+
+
+def voice_sample_for(character: dict) -> Optional[str]:
+    """The character's own voice sample, or for a migrated install the original shared one."""
+    own = chars.voice_sample_path(character["id"])
+    if own:
+        return own
+    if character["memory_collection"] == chars.LEGACY_MEMORY_COLLECTION and os.path.isdir(LEGACY_VOICE_DIR):
+        wavs = sorted(f for f in os.listdir(LEGACY_VOICE_DIR) if f.lower().endswith(".wav"))
+        if wavs:
+            return os.path.join(LEGACY_VOICE_DIR, wavs[0])
+    return None
+
+
+def synthesize_voice(text: str, sample: Optional[str], out_path: str):
+    import numpy as np
+    import torch
+    from scipy.io import wavfile as scipy_wavfile
+    engine = get_voice_engine()
+    with torch.no_grad():
+        wav = engine.generate(text=text, audio_prompt_path=sample) if sample else engine.generate(text=text)
+    wav = wav.cpu()
+    while wav.ndim > 1:
+        wav = wav.squeeze(0)
+    scipy_wavfile.write(out_path, engine.sr, (wav.numpy() * 32767).astype(np.int16))
+
+
+# --- PAGES ---
+def _page(name: str) -> FileResponse:
+    return FileResponse(os.path.join(BASE_DIR, name))
+
 
 @app.get("/", response_class=FileResponse)
 async def serve_index():
-    return FileResponse(INDEX_HTML_PATH)
+    return _page("index.html")
+
 
 @app.get("/dashboard", response_class=FileResponse)
 async def serve_dashboard():
-    return FileResponse(DASHBOARD_HTML_PATH)
+    return _page("neurolous_implementation_guide.html")
+
 
 @app.get("/chat", response_class=FileResponse)
 async def serve_chat():
-    """Serve the web-based chat interface."""
-    return FileResponse(CHAT_HTML_PATH)
+    return _page("chat.html")
 
-@app.get("/api/persona")
-async def get_persona_api():
-    """Returns persona configuration for the chat interface."""
-    return load_persona_config()
+
+@app.get("/admin", response_class=FileResponse)
+async def serve_admin():
+    return _page("admin.html")
+
+
+# --- CHARACTER API ---
+@app.get("/api/characters")
+def api_list_characters():
+    return chars.list_characters()
+
+
+@app.get("/api/templates")
+def api_list_templates():
+    return chars.list_templates()
+
+
+@app.post("/api/characters")
+def api_create_character(payload: dict = Body(...)):
+    data = dict(payload)
+    return create_from_template(str(data.pop("template", "") or ""), data)
+
+
+@app.get("/api/characters/{character_id}")
+def api_get_character(character_id: str):
+    return chars.get_character(character_id)
+
+
+@app.put("/api/characters/{character_id}")
+def api_update_character(character_id: str, payload: dict = Body(...)):
+    return chars.update_character(character_id, payload)
+
+
+@app.delete("/api/characters/{character_id}")
+def api_delete_character(character_id: str):
+    """Remove a character with its memories, voice sample and conversation history."""
+    character = chars.get_character(character_id)
+    try:
+        get_store(character)._client.delete_collection(character["memory_collection"])
+    except Exception:
+        pass
+    _stores.pop(character["memory_collection"], None)
+    conn = db()
+    conn.execute("DELETE FROM turns WHERE character_id = ?", (character_id,))
+    conn.commit()
+    conn.close()
+    chars.delete_character(character_id)
+    return {"deleted": character_id, "active": chars.active_id()}
+
+
+@app.post("/api/characters/{character_id}/activate")
+def api_activate_character(character_id: str):
+    chars.set_active(character_id)
+    return {"active": character_id}
+
+
+@app.post("/api/characters/{character_id}/voice")
+async def api_upload_voice(character_id: str, file: UploadFile = File(...)):
+    data = await file.read(MAX_VOICE_SAMPLE_BYTES + 1)
+    if len(data) > MAX_VOICE_SAMPLE_BYTES:
+        raise HTTPException(status_code=413, detail="Voice sample is too large (20 MB max).")
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise HTTPException(status_code=400, detail="Voice sample must be a WAV file.")
+    chars.save_voice_sample(character_id, data)
+    return {"has_voice": True}
+
+
+@app.post("/api/characters/{character_id}/avatar")
+async def api_upload_avatar(character_id: str, file: UploadFile = File(...)):
+    data = await file.read(MAX_AVATAR_BYTES + 1)
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(status_code=413, detail="Portrait is too large (5 MB max).")
+    try:
+        chars.save_avatar(character_id, data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"has_avatar": True}
+
+
+@app.get("/api/characters/{character_id}/avatar")
+def api_get_avatar(character_id: str):
+    path = chars.avatar_path(character_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="No portrait set.")
+    media_type = chars.AVATAR_TYPES[path.rsplit(".", 1)[1]][0]
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/characters/{character_id}/knowledge")
+def api_get_knowledge(character_id: str):
+    """The character's knowledge base documents, with writing guidance for the editor."""
+    chars.get_character(character_id)
+    return {
+        "guide": knowledge.WRITING_GUIDE,
+        "indexed": knowledge.is_indexed(character_id),
+        "categories": knowledge.load(character_id),
+    }
+
+
+@app.put("/api/characters/{character_id}/knowledge/{category}")
+def api_save_knowledge(character_id: str, category: str, payload: dict = Body(...)):
+    """Save one knowledge document and re-index it for retrieval."""
+    character = chars.get_character(character_id)
+    if category not in knowledge.CATEGORIES:
+        raise HTTPException(status_code=404, detail="Unknown knowledge category.")
+    knowledge.write_document(character_id, category, str(payload.get("text", "")))
+    try:
+        indexed = ensure_knowledge_indexed(character)
+    except Exception as e:  # saved to disk; indexing is retried on the next conversation
+        print(f"Knowledge indexing deferred: {e}")
+        indexed = False
+    entries = len(knowledge.parse_entries(category, knowledge.read_document(character_id, category)))
+    return {"entries": entries, "indexed": indexed}
+
+
+@app.get("/api/character")
+@app.get("/api/persona")  # old name, kept for existing clients
+def api_active_character(character_id: Optional[str] = None):
+    return chars.resolve(character_id)
+
+
+@app.get("/api/settings")
+def api_get_settings():
+    return chars.load_settings()
+
+
+@app.put("/api/settings")
+def api_update_settings(payload: dict = Body(...)):
+    allowed = {k: v for k, v in payload.items() if k != "active_character"}
+    return chars.save_settings(allowed)
+
 
 @app.get("/api/history")
-async def get_chat_history(limit: int = 50):
-    """Returns recent conversation history for the chat interface."""
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, timestamp, user_msg, bot_res FROM turns ORDER BY timestamp DESC LIMIT ?",
-            (limit,)
-        )
-        rows = cursor.fetchall()
-        conn.close()
+def get_chat_history(limit: int = 50, character_id: Optional[str] = None):
+    character = chars.resolve(character_id)
+    return recent_turns(character["id"], max(1, min(limit, 500)))
 
-        # Return in chronological order (oldest first)
-        history = []
-        for row in reversed(rows):
-            history.append({
-                "id": row["id"],
-                "timestamp": row["timestamp"],
-                "user_msg": row["user_msg"],
-                "bot_res": row["bot_res"]
-            })
-        return history
-    except Exception as e:
-        print(f"History fetch error: {e}")
-        return []
+
+# --- CHAT ---
+def _perform(character: dict, message: str, direction: str, image_path: Optional[str] = None) -> Iterator[str]:
+    settings = chars.load_settings()
+    history = recent_turns(character["id"], settings["history_turns"])
+    memories = search_memories(character, message)
+    messages = acting.build_messages(
+        character, history, message, memories=memories,
+        direction=direction, max_turns=settings["history_turns"],
+    )
+    return llm_stream(messages, image_path=image_path)
+
 
 @app.post("/chat/text")
-async def chat_text(message: str = Form(...), lat: Optional[float] = Form(0.0), lon: Optional[float] = Form(0.0)):
-    async def generate_stream():
-        # 1. Retrieve Context
-        results = vector_db.similarity_search(message, k=3)
-        context = "\n".join([r.page_content for r in results])
-        
-        # 2. Build Prompt
-        system_prompt = build_dynamic_system_prompt()
-        full_prompt = f"{system_prompt}\n\nMEMORY CONTEXT:\n{context}\n\nUSER: {message}\nYOU:"
-        
-        # 3. Generate
+def chat_text(
+    message: str = Form(...),
+    character_id: Optional[str] = Form(None),
+    direction: Optional[str] = Form(""),
+    lat: Optional[float] = Form(0.0),
+    lon: Optional[float] = Form(0.0),
+):
+    character = chars.resolve(character_id)
+
+    def generate_stream():
         full_response = ""
-        stream = ollama.generate(model='gemma3:4b-it-qat', prompt=full_prompt, stream=True)
-        
-        for chunk in stream:
-            token = chunk['response']
-            full_response += token
-            yield token
-            
-        # 4. Save to DB
-        timestamp = datetime.now().isoformat()
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute("INSERT INTO turns (timestamp, user_msg, bot_res, lat, lon, type) VALUES (?, ?, ?, ?, ?, ?)", 
-                  (timestamp, message, full_response, lat, lon, "text"))
-        conn.commit()
-        conn.close()
+        try:
+            for token in _perform(character, message, direction or ""):
+                full_response += token
+                yield token
+        finally:
+            if full_response.strip():
+                save_turn(character["id"], message, full_response, "text", lat or 0.0, lon or 0.0)
 
     return StreamingResponse(generate_stream(), media_type="text/plain")
 
+
 @app.post("/chat/image")
-async def chat_image(message: str = Form(...), file: UploadFile = File(...)):
-    temp_file = f"temp_{file.filename}"
-    with open(temp_file, "wb") as buffer: buffer.write(await file.read())
-    
+async def chat_image(
+    message: str = Form(...),
+    file: UploadFile = File(...),
+    character_id: Optional[str] = Form(None),
+    direction: Optional[str] = Form(""),
+):
+    character = chars.resolve(character_id)
+    suffix = os.path.splitext(file.filename or "")[1][:10]
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(await file.read())
+        temp_path = tmp.name
     try:
-        results = vector_db.similarity_search(message, k=3)
-        context = "\n".join([r.page_content for r in results])
-        
-        prompt = f"{build_dynamic_system_prompt()}\nContext: {context}\nUser: {message}\nYou:"
-        
-        response = ollama.generate(model='gemma3:4b-it-qat', prompt=prompt, images=[temp_file])
-        bot_res = response['response']
-        
-        # Save to DB
-        timestamp = datetime.now().isoformat()
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute("INSERT INTO turns (timestamp, user_msg, bot_res, lat, lon, type) VALUES (?, ?, ?, ?, ?, ?)", 
-                  (timestamp, f"[Image] {message}", bot_res, 0.0, 0.0, "image"))
-        conn.commit()
-        conn.close()
-        
-        os.remove(temp_file)
+        bot_res = "".join(_perform(character, message, direction or "", image_path=temp_path))
+        save_turn(character["id"], f"[Image] {message}", bot_res, "image")
         return {"response": bot_res}
     except Exception as e:
-        if os.path.exists(temp_file): os.remove(temp_file)
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        os.remove(temp_path)
 
-def get_voice_cache_path(text: str) -> str:
-    """Generate a cache file path based on text hash."""
-    text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
-    return os.path.join(VOICE_CACHE_PATH, f"{text_hash}.wav")
 
+# --- VOICE ---
 @app.get("/voice/generate")
-async def generate_voice(text: str = ""):
-    if not voice_engine:
-        raise HTTPException(status_code=503, detail="Voice engine not loaded.")
-
-    # Reject empty text requests
+def generate_voice(text: str = "", character_id: Optional[str] = None):
     if not text or not text.strip():
         raise HTTPException(status_code=400, detail="Text parameter cannot be empty.")
+    character = chars.resolve(character_id)
+    sample = voice_sample_for(character)
 
-    # Check cache first
-    cache_path = get_voice_cache_path(text)
+    # Cache per character and per voice sample, so each character keeps its own voice.
+    sample_stamp = str(os.path.getmtime(sample)) if sample else "default"
+    key = hashlib.md5(f"{character['id']}|{sample_stamp}|{text}".encode("utf-8")).hexdigest()
+    cache_path = os.path.join(VOICE_CACHE_PATH, f"{key}.wav")
     if os.path.exists(cache_path):
-        print(f"Voice cache HIT for: {text[:50]}...")
         return FileResponse(cache_path, media_type="audio/wav")
 
-    print(f"Voice cache MISS - generating for: {text[:50]}...")
-    print(f"Speaker WAV path: {SPEAKER_WAV}, exists: {os.path.exists(SPEAKER_WAV)}")
-
+    if not get_voice_engine():
+        raise HTTPException(status_code=503, detail="Voice engine not available.")
     try:
-        with torch.no_grad():
-            if os.path.exists(SPEAKER_WAV):
-                print("Using custom voice sample")
-                wav = voice_engine.generate(text=text, audio_prompt_path=SPEAKER_WAV)
-            else:
-                print("Using default voice (no sample found)")
-                wav = voice_engine.generate(text=text)
-
-        print(f"Voice generated, wav shape: {wav.shape}, sample rate: {voice_engine.sr}")
-
-        # Convert tensor to numpy for scipy
-        wav_cpu = wav.cpu()
-        if wav_cpu.ndim == 3:
-            wav_cpu = wav_cpu.squeeze(0)  # Remove batch dimension if 3D
-        if wav_cpu.ndim == 2:
-            wav_cpu = wav_cpu.squeeze(0)  # Convert (1, samples) to (samples,)
-
-        # Convert to numpy and scale to int16 for WAV
-        wav_numpy = wav_cpu.numpy()
-        wav_int16 = (wav_numpy * 32767).astype(np.int16)
-
-        # Save to cache using scipy (more reliable than torchaudio)
-        scipy_wavfile.write(cache_path, voice_engine.sr, wav_int16)
-        print(f"Audio cached to {cache_path}")
+        synthesize_voice(text, sample, cache_path)
         return FileResponse(cache_path, media_type="audio/wav")
     except Exception as e:
         import traceback
-        print(f"Voice generation error: {e}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-# --- DATA & STATISTICS ENDPOINTS ---
 
+# --- DATA & STATISTICS ---
 @app.get("/stats")
-async def get_stats():
-    """Returns counts of Knowledge Base items and conversation history."""
+def get_stats(character_id: Optional[str] = None):
+    """Memory and conversation counts for one character."""
+    character = chars.resolve(character_id)
+    kb = {c: len(entries) for c, entries in knowledge.all_entries(character["id"]).items()}
     try:
-        collection = vector_db._collection
-        # Direct ChromaDB metadata query for accurate counts
-        facts_res = collection.get(where={"type": "fact"})
-        facts_count = len(facts_res['ids'])
+        collection = get_store(character)._collection
+        facts_count = len(collection.get(where={"type": "fact"})["ids"])
+        phi_count = len(collection.get(where={"type": "philosophy"})["ids"])
+    except Exception:
+        facts_count = phi_count = 0
+    # Dashboard totals: dated facts on one side, everything narrative on the other.
+    facts_count += kb["timeline"]
+    phi_count += sum(n for c, n in kb.items() if c != "timeline")
 
-        phi_res = collection.get(where={"type": "philosophy"})
-        phi_count = len(phi_res['ids'])
-    except:
-        facts_count = 0
-        phi_count = 0
-
-    voice_count = 1 if os.path.exists(SPEAKER_WAV) else 0
-
-    # Get conversation history stats from SQLite
     try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM turns")
-        conversation_count = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM turns WHERE type = 'text'")
-        text_count = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM turns WHERE type = 'image'")
-        image_count = cursor.fetchone()[0]
+        conn = db()
+        counts = {
+            row["type"]: row["n"] for row in conn.execute(
+                "SELECT type, COUNT(*) AS n FROM turns WHERE character_id = ? GROUP BY type", (character["id"],)
+            )
+        }
         conn.close()
-    except:
-        conversation_count = 0
-        text_count = 0
-        image_count = 0
+    except Exception:
+        counts = {}
 
     return {
+        "character_id": character["id"],
+        "character_name": character["name"],
+        "knowledge": kb,
         "facts": facts_count,
         "philosophy": phi_count,
-        "voice": voice_count,
-        "conversations": conversation_count,
-        "text_conversations": text_count,
-        "image_conversations": image_count
+        "voice": 1 if voice_sample_for(character) else 0,
+        "conversations": sum(counts.values()),
+        "text_conversations": counts.get("text", 0),
+        "image_conversations": counts.get("image", 0),
     }
+
 
 @app.get("/server/ip")
 async def get_server_ip():
     """Returns the server's local network IP address."""
     try:
-        # Create a socket to determine the local IP
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
+        s.connect(("8.8.8.8", 80))  # UDP: picks the outbound interface, sends nothing
         local_ip = s.getsockname()[0]
         s.close()
-    except:
+    except Exception:
         local_ip = "127.0.0.1"
-
     return {"ip": local_ip, "url": f"http://{local_ip}:8000"}
 
-@app.get("/knowledge/facts")
-async def get_timeline_data():
-    """Returns sorted timeline data for the frontend."""
-    try:
-        collection = vector_db._collection
-        # Limit to 100 to prevent browser lag on massive datasets
-        results = collection.get(where={"type": "fact"}, limit=100)
-        
-        timeline_data = []
-        if results['metadatas']:
-            for i, meta in enumerate(results['metadatas']):
-                raw_text = meta.get('raw_text') or results['documents'][i].replace("passage: ", "")
-                year = meta.get('year')
-                
-                # Heuristic: If year is unknown, try to find a 4-digit year in the text
-                if not year or year == "Unknown":
-                    match = re.search(r'\b(19|20)\d{2}\b', raw_text)
-                    year = match.group(0) if match else "Memory"
-                
-                timeline_data.append({"year": year, "text": raw_text})
-        
-        # Sort by year
-        timeline_data.sort(key=lambda x: str(x['year']))
-        return timeline_data
-    except Exception as e:
-        print(f"Timeline Fetch Error: {e}")
-        return []
 
-# --- EXPORT ENDPOINTS ---
+@app.get("/knowledge/facts")
+def get_timeline_data(character_id: Optional[str] = None):
+    """Sorted timeline of a character's facts."""
+    character = chars.resolve(character_id)
+    entries = knowledge.parse_entries("timeline", knowledge.read_document(character["id"], "timeline"))
+    timeline = [{"year": e["year"] or "Memory", "text": e["text"]} for e in entries]
+    try:
+        results = get_store(character)._collection.get(where={"type": "fact"}, limit=100)
+        for i, meta in enumerate(results["metadatas"] or []):
+            raw_text = meta.get("raw_text") or _clean(results["documents"][i])
+            year = meta.get("year")
+            if not year or year == "Unknown":
+                match = re.search(r"\b(1[0-9]|20)\d{2}\b", raw_text)
+                year = match.group(0) if match else "Memory"
+            timeline.append({"year": year, "text": raw_text})
+    except Exception as e:
+        print(f"Timeline fetch error: {e}")
+    timeline.sort(key=lambda x: str(x["year"]))
+    return timeline
+
 
 @app.get("/knowledge/export/csv")
-async def export_knowledge_csv():
-    """Exports all ChromaDB knowledge items to a CSV file."""
+def export_knowledge_csv(character_id: Optional[str] = None):
+    """Exports a character's memories to a CSV file."""
+    character = chars.resolve(character_id)
     try:
-        collection = vector_db._collection
-        data = collection.get() # Get all data
-        
-        stream = io.StringIO()
-        writer = csv.writer(stream)
-        writer.writerow(["ID", "Type", "Content", "Metadata"])
-        
-        if data['ids']:
-            for i, doc_id in enumerate(data['ids']):
-                meta = data['metadatas'][i] if data['metadatas'] else {}
-                doc_type = meta.get('type', 'unknown')
-                content = data['documents'][i].replace("passage: ", "")
-                writer.writerow([doc_id, doc_type, content, json.dumps(meta)])
-        
-        response = StreamingResponse(iter([stream.getvalue()]), media_type="text/csv")
-        response.headers["Content-Disposition"] = "attachment; filename=neurolous_knowledge_base.csv"
-        return response
+        data = get_store(character)._collection.get()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/history/export/evals")
-async def export_research_json():
-    """Exports chat history in OpenAI-compatible JSON format for Fine-tuning/Evals."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM turns ORDER BY timestamp ASC")
-    rows = cursor.fetchall()
-    conn.close()
-    
-    p = load_persona_config()
-    system_prompt = f"You are {p['deceased_name']}."
-    
-    dataset = []
-    for row in rows:
-        entry = {
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": row['user_msg']},
-                {"role": "assistant", "content": row['bot_res']}
-            ],
-            "metadata": {
-                "turn_id": row['id'],
-                "timestamp": row['timestamp'],
-                "location": {"lat": row['lat'], "lon": row['lon']}
-            }
-        }
-        dataset.append(entry)
-        
-    return JSONResponse(
-        content=dataset, 
-        headers={"Content-Disposition": "attachment; filename=neurolous_research_data.json"}
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(["ID", "Type", "Content", "Metadata"])
+    for i, doc_id in enumerate(data["ids"] or []):
+        meta = (data["metadatas"][i] if data["metadatas"] else None) or {}
+        writer.writerow([doc_id, meta.get("type", "unknown"), _clean(data["documents"][i]), json.dumps(meta)])
+    return StreamingResponse(
+        iter([stream.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=neurolous_{character['id']}_knowledge.csv"},
     )
 
-# --- ADMIN ROUTES ---
 
-@app.get("/admin", response_class=HTMLResponse)
-async def admin_page():
-    p = load_persona_config()
-    # Fully featured embedded Admin UI matching persona.json
-    return f"""
-    <html>
-    <head>
-        <title>Neurolous Admin</title>
-        <script src="https://cdn.tailwindcss.com"></script>
-        <link rel="icon" type="image/png" href="/static/icon.png">
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
-            body {{ font-family: 'Inter', sans-serif; }}
-            .neurolous-gradient {{ background: linear-gradient(135deg, #06b6d4 0%, #4f46e5 100%); }}
-        </style>
-    </head>
-    <body class="bg-slate-50 min-h-screen">
-        <header class="bg-white shadow-sm sticky top-0 z-50">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div class="flex justify-between items-center h-16">
-                    <div class="flex items-center gap-3">
-                        <img src="/static/icon.png" alt="N" class="w-8 h-8 rounded-lg object-cover" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden')">
-                        <div class="w-8 h-8 rounded-lg neurolous-gradient flex items-center justify-center text-white font-bold hidden">N</div>
-                        <span class="text-xl font-bold tracking-tight">Neurolous<span class="text-slate-400 font-normal">Admin</span></span>
-                    </div>
-                    <nav class="flex space-x-6 items-center">
-                        <a href="/" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Home</a>
-                        <a href="/dashboard" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Dashboard</a>
-                        <a href="/admin" class="text-indigo-600 font-bold px-1 py-2 text-sm border-b-2 border-indigo-600">Admin</a>
-                        <a href="/chat" class="text-gray-500 hover:text-indigo-600 px-1 py-2 text-sm font-medium transition-colors">Chat</a>
-                    </nav>
-                </div>
-            </div>
-        </header>
+@app.get("/history/export/evals")
+def export_research_json(character_id: Optional[str] = None):
+    """Exports a character's chat history in OpenAI-compatible JSON for fine-tuning or evals."""
+    character = chars.resolve(character_id)
+    conn = db()
+    rows = conn.execute(
+        "SELECT * FROM turns WHERE character_id = ? ORDER BY id ASC", (character["id"],)
+    ).fetchall()
+    conn.close()
+    system_prompt = acting.export_system_prompt(character)
+    dataset = [{
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": row["user_msg"]},
+            {"role": "assistant", "content": row["bot_res"]},
+        ],
+        "metadata": {
+            "turn_id": row["id"],
+            "character_id": character["id"],
+            "character_kind": character["kind"],
+            "timestamp": row["timestamp"],
+            "location": {"lat": row["lat"], "lon": row["lon"]},
+        },
+    } for row in rows]
+    return JSONResponse(
+        content=dataset,
+        headers={"Content-Disposition": "attachment; filename=neurolous_research_data.json"},
+    )
 
-        <main class="max-w-5xl mx-auto p-8">
-            <div class="bg-white p-8 rounded-lg shadow-md border border-gray-200">
-                <h1 class="text-2xl font-bold mb-6 text-slate-800 flex items-center gap-2">
-                    <span class="bg-indigo-600 text-white rounded p-1 text-sm">N</span> Persona Configuration
-                </h1>
-            
-            <form action="/admin/update" method="post" class="space-y-6">
-                
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="space-y-4">
-                        <h3 class="font-bold text-gray-400 uppercase text-xs">Subject Identity</h3>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">Deceased Name</label>
-                            <input name="deceased_name" value="{p.get('deceased_name', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">Date of Death</label>
-                            <input name="date_of_death" value="{p.get('date_of_death', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">Current Dimension</label>
-                            <input name="dimension" value="{p.get('dimension', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                    </div>
 
-                    <div class="space-y-4">
-                        <h3 class="font-bold text-gray-400 uppercase text-xs">User Relationship</h3>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">User Full Name</label>
-                            <input name="user_name" value="{p.get('user_name', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">User Nickname (How they address you)</label>
-                            <input name="user_nickname" value="{p.get('user_nickname', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700">Relationship</label>
-                            <input name="relationship" value="{p.get('relationship', '')}" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">
-                        </div>
-                    </div>
-                </div>
+# --- KNOWLEDGE UPLOADS ---
+async def _save_upload(file: UploadFile) -> str:
+    suffix = os.path.splitext(file.filename or "")[1][:10]
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(await file.read())
+        return tmp.name
 
-                <div class="space-y-4 pt-4 border-t">
-                    <h3 class="font-bold text-gray-400 uppercase text-xs">Inner Life</h3>
-                    <div>
-                        <label class="block text-sm font-bold text-gray-700">Personality Traits</label>
-                        <textarea name="personality_traits" rows="2" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">{p.get('personality_traits', '')}</textarea>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-bold text-gray-700">Philosophy</label>
-                        <textarea name="philosophy" rows="3" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">{p.get('philosophy', '')}</textarea>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-bold text-gray-700">Achievements & Memories</label>
-                        <textarea name="achievements" rows="3" class="w-full border p-2 rounded focus:ring-2 focus:ring-indigo-500 outline-none">{p.get('achievements', '')}</textarea>
-                    </div>
-                </div>
-
-                <div class="pt-4">
-                    <button type="submit" class="w-full bg-indigo-600 text-white py-3 rounded-lg font-bold hover:bg-indigo-700 transition">Save Configuration</button>
-                </div>
-            </form>
-            
-            <hr class="my-8 border-gray-200">
-            
-            <h2 class="text-xl font-bold mb-4 text-slate-800">Knowledge Ingestion</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div class="bg-slate-100 p-5 rounded-lg border border-slate-200">
-                    <h3 class="font-bold mb-2 text-slate-700">Upload Facts (CSV)</h3>
-                    <p class="text-xs text-slate-500 mb-3">Columns: text_chunk, year (optional)</p>
-                    <form action="/admin/upload_csv" method="post" enctype="multipart/form-data">
-                        <input type="file" name="file" accept=".csv" class="mb-3 block text-sm w-full bg-white border p-1 rounded">
-                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Ingest CSV</button>
-                    </form>
-                </div>
-                <div class="bg-slate-100 p-5 rounded-lg border border-slate-200">
-                    <h3 class="font-bold mb-2 text-slate-700">Upload Philosophy (PDF/TXT)</h3>
-                    <p class="text-xs text-slate-500 mb-3">Books, journals, or letters.</p>
-                    <form action="/admin/upload_philosophy" method="post" enctype="multipart/form-data">
-                        <input type="file" name="file" accept=".pdf,.txt" class="mb-3 block text-sm w-full bg-white border p-1 rounded">
-                        <button class="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold w-full hover:bg-emerald-700">Ingest Document</button>
-                    </form>
-                </div>
-            </div>
-            </div>
-        </main>
-    </body>
-    </html>
-    """
-
-@app.post("/admin/update")
-async def update_persona(
-    deceased_name: str = Form(...), 
-    user_name: str = Form(...),
-    user_nickname: str = Form(...),
-    relationship: str = Form(...),
-    date_of_death: str = Form(...),
-    dimension: str = Form(...),
-    personality_traits: str = Form(...),
-    philosophy: str = Form(...),
-    achievements: str = Form(...)
-):
-    # Update all fields in the JSON config
-    p = load_persona_config()
-    p.update({
-        "deceased_name": deceased_name,
-        "user_name": user_name,
-        "user_nickname": user_nickname,
-        "relationship": relationship,
-        "date_of_death": date_of_death,
-        "dimension": dimension,
-        "personality_traits": personality_traits,
-        "philosophy": philosophy,
-        "achievements": achievements
-    })
-    save_persona_config(p)
-    return HTMLResponse(f"""
-        <div style="font-family: sans-serif; text-align: center; padding: 50px;">
-            <h2 style="color: #059669;">Configuration Saved Successfully</h2>
-            <p>The persona has been updated.</p>
-            <a href='/admin' style="color: #4F46E5; font-weight: bold; text-decoration: none;">&larr; Return to Admin</a>
-        </div>
-    """)
 
 @app.post("/admin/upload_csv")
-async def upload_csv_endpoint(file: UploadFile = File(...)):
-    path = f"temp_{file.filename}"
-    with open(path, "wb") as f: f.write(await file.read())
-    count = process_csv_ingestion(path)
-    os.remove(path)
-    return HTMLResponse(f"<h3>Ingested {count} facts. <a href='/dashboard'>Dashboard</a></h3>")
+async def upload_csv_endpoint(file: UploadFile = File(...), character_id: Optional[str] = Form(None)):
+    character = chars.resolve(character_id)
+    path = await _save_upload(file)
+    try:
+        return {"count": process_csv_ingestion(character, path), "type": "fact"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not ingest CSV: {e}")
+    finally:
+        os.remove(path)
 
-@app.post("/admin/upload_philosophy")
-async def upload_phi_endpoint(file: UploadFile = File(...)):
-    path = f"temp_{file.filename}"
-    with open(path, "wb") as f: f.write(await file.read())
-    count = process_philosophy_ingestion(path, is_pdf=file.filename.endswith(".pdf"))
-    os.remove(path)
-    return HTMLResponse(f"<h3>Ingested {count} chunks. <a href='/dashboard'>Dashboard</a></h3>")
+
+@app.post("/admin/upload_philosophy")  # old name, kept for existing clients
+@app.post("/admin/upload_document")
+async def upload_document_endpoint(file: UploadFile = File(...), character_id: Optional[str] = Form(None)):
+    character = chars.resolve(character_id)
+    path = await _save_upload(file)
+    try:
+        is_pdf = (file.filename or "").lower().endswith(".pdf")
+        return {"count": process_document_ingestion(character, path, is_pdf), "type": "document"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not ingest document: {e}")
+    finally:
+        os.remove(path)
+
 
 if __name__ == "__main__":
     import uvicorn

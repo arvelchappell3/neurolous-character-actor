@@ -96,9 +96,9 @@
             <div class="bg-white rounded-2xl shadow-xl overflow-hidden border border-gray-100">
                 <div class="p-10 md:flex items-center justify-between neurolous-gradient text-white">
                     <div class="md:w-2/3">
-                        <h1 class="text-3xl font-bold mb-2">Anthropologic Agent Framework</h1>
+                        <h1 class="text-3xl font-bold mb-2">Character Actor Framework</h1>
                         <p class="text-blue-50 text-lg mb-6 max-w-2xl">
-                            A local-first, privacy-focused platform for creating "Digital Souls." 
+                            A local-first, privacy-focused platform for creating realistic AI character performances. 
                         </p>
                         <div class="flex flex-wrap gap-2 mt-4">
                             <a href="/history/export/evals" class="px-4 py-2 rounded-lg bg-white/20 backdrop-blur-md text-sm font-bold border border-white/30 hover:bg-white/30 transition flex items-center gap-2">
@@ -135,7 +135,7 @@
                     </div>
                     <div>
                         <div class="text-2xl font-bold text-gray-900" id="philosophy-stat">0</div>
-                        <div class="text-xs text-gray-500 uppercase">Philosophy Chunks</div>
+                        <div class="text-xs text-gray-500 uppercase">Stories &amp; Writings</div>
                     </div>
                 </div>
                 <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex items-center gap-4">
@@ -173,7 +173,7 @@
         <section id="view-knowledge" class="hidden space-y-8 animate-fade-in">
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                 <div class="flex justify-between items-center mb-6">
-                    <h2 class="text-2xl font-bold text-gray-900">Reference Persona Data</h2>
+                    <h2 class="text-2xl font-bold text-gray-900">Active Character Reference Data</h2>
                     <div class="flex gap-2">
                          <a href="/knowledge/export/csv" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition flex items-center gap-2">
                             <i class="fas fa-file-csv"></i> Export CSV
@@ -215,7 +215,7 @@
                             </div>
                             <div class="space-y-2 text-left">
                                 <div class="bg-slate-800 p-2 rounded text-xs w-56 flex justify-between"><span>ChromaDB</span> <span class="text-cyan-400">RAG Memory</span></div>
-                                <div class="bg-slate-800 p-2 rounded text-xs w-56 flex justify-between"><span>Ollama</span> <span class="text-indigo-400">Gemma 3:4B</span></div>
+                                <div class="bg-slate-800 p-2 rounded text-xs w-56 flex justify-between"><span>Ollama</span> <span class="text-indigo-400">Gemma 4 E2B</span></div>
                                 <div class="bg-slate-800 p-2 rounded text-xs w-56 flex justify-between"><span>Chatterbox</span> <span class="text-pink-400">Voice Clone</span></div>
                             </div>
                         </div>
@@ -720,7 +720,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 new Chart(ctx1, {
                     type: 'bar',
                     data: {
-                        labels: ['Facts', 'Philosophy', 'Voice', 'Conversations'],
+                        labels: ['Timeline & facts', 'Stories & writings', 'Voice', 'Conversations'],
                         datasets: [{
                             label: 'Count',
                             data: [stats.facts, stats.philosophy, stats.voice, stats.conversations || 0],
@@ -734,7 +734,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 new Chart(ctx2, {
                     type: 'doughnut',
                     data: {
-                        labels: ['Facts (Spirit)', 'Philosophy (Will)'],
+                        labels: ['Timeline & facts', 'Stories & writings'],
                         datasets: [{
                             data: [stats.facts, stats.philosophy],
                             backgroundColor: ['#06b6d4', '#4f46e5'],

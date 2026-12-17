@@ -1,52 +1,141 @@
-# Neurolous Open Source Agent
+# Neurolous Character Actor
 
 <div align="center">
   <img src="logo-full.png" alt="Neurolous" width="300" />
-  <p><em>Local-First Digital Legacy & Anthropologic Interface</em></p>
+  <p><em>Local-first AI actors that perform any character you can describe</em></p>
 </div>
 
-## What is Neurolous?
+## What is this?
 
-Neurolous is an **AI-powered grief companion** that helps preserve and interact with the memory of loved ones. Using advanced conversational AI, voice cloning, and memory retrieval, Neurolous creates a respectful digital representation, a "Digital Soul" that family members can talk to, ask questions, and find comfort in.
+Neurolous Character Actor turns a local language model into an **actor**. You write a character sheet (who they are, how they talk, what they believe, what they know) and the actor stays in that role across a whole conversation, with its own memories and its own voice.
+
+A character can be:
+
+| Kind | Example |
+|------|---------|
+| **Original** | A lighthouse keeper you invented |
+| **Fictional** | A starship captain from a story you have the rights to |
+| **Historical** | A Roman Stoic tutor, limited to what his era knew |
+| **Memorial** | A respectful portrayal of a loved one who has died |
+
+This project began as the Neurolous griefbot. That use is still fully supported as the **memorial** kind, and an existing griefbot install is converted automatically (see [Upgrading](#upgrading-from-the-griefbot)).
 
 ### Key Features
 
-- **Conversational Memory:** Chat naturally with an AI that remembers life stories, personality traits, and wisdom from your loved one
-- **Voice Synthesis:** Hear responses in a cloned voice using neural text-to-speech (requires a 7-second audio sample)
-- **Knowledge Ingestion:** Upload writings, journals, facts, and life events to build a rich, retrievable memory
-- **Complete Privacy:** Runs 100% offline on your own hardware. No cloud. No data leaves your device.
-- **Mobile App:** iOS and Android companion app for convenient, intimate conversations
-- **Persona Agnostic:** Configure it for any individual via the Admin Panel
-- **Website Chat:** Use the web browser or mobile app to chat
+- **Character sheets:** role, backstory, personality, speech style, worldview, motivations, current situation, knowledge limits and example lines
+- **A cast, not one persona:** any number of characters, each with separate memories, voice and conversation history
+- **Conversation memory:** the actor remembers what was said earlier in the scene
+- **Knowledge base:** a life timeline, stories, people, places and objects, and sayings, written in the character's own words and recalled as its own memories
+- **Boundaries and honest limits:** topics the character won't discuss, and "I don't recall" instead of invented facts
+- **Portraits:** give each character a face in the web and mobile apps
+- **Director's notes:** steer a scene ("you are secretly worried about the fuel") without the character mentioning it
+- **Voice:** each character can speak in its own cloned voice (optional)
+- **Reasoning model:** uses Gemma 4, which thinks privately before it speaks
+- **Complete privacy:** runs offline on your own hardware. No cloud. No data leaves your device.
+- **Web and mobile:** browser chat plus an iOS/Android companion app
 
 ### The Neurolous Ecosystem
 
 | Project | Description |
 |---------|-------------|
 | **[neurolous.com](https://neurolous.com)** | Full-featured cloud-hosted service for those who prefer a managed experience |
-| **This Repo** | Open-source, self-hosted version for more privacy-focused users and developers |
+| **This Repo** | Open-source, self-hosted version for privacy-focused users and developers |
 | **[neurolous-evals](https://github.com/arvelchappell3/neurolous-evals)** | Research framework for evaluating narrative safety in anthropomorphic AI agents |
 
-The **neurolous-evals** research toolkit provides safety evaluations using the Cross-Cultural Narrative Alignment Index (CCNAI) to detect manipulation tactics and ensure ethical AI interactions. You can download evaluation datasets directly from the local backend dashboard.
-
----
-
-## Overview
-
-This repository contains the open-source implementation of the Neurolous Agent framework. It is designed to create a private, offline "Digital Soul" using Retrieval Augmented Generation (RAG) and Local LLMs (Ollama/Gemma).
+You can download a character's conversations as an evaluation dataset from the dashboard.
 
 ## Ethical & Legal Notice
 
-**Rights Required:** This technology creates a high-fidelity conversational simulation. You must strictly ensure you have the legal rights (via inheritance or consent) to use the voice likeness, writings, and personal history of the individual you are simulating.
+- **Rights required.** Only portray a real person, living or dead, if you hold the legal rights (consent or inheritance) to their voice, writings and likeness.
+- **A character is a performance.** The chat UI labels every character as an AI character. Do not present one as the real person or use it to deceive anyone.
+- **Honesty exception.** The actor is instructed to step out of character and say it is an AI if someone sincerely needs to know, or appears to be in crisis. Small local models follow instructions imperfectly, so do not rely on this as a safety system.
 
-## Architecture
+---
 
-- **Host:** Mac Mini M4 (Recommended for local inference)
-- **Backend:** Python FastAPI (Orchestrator)
-- **AI Engine:** Ollama (Gemma 3:4B)
-- **Memory:** ChromaDB (Vector Store) + SQLite (History)
-- **Voice:** Chatterbox TTS (Local Neural Synthesis)
-- **Frontend:** Flutter Mobile App (iOS/Android)
+## Walkthrough
+
+A slide-by-slide version of this walkthrough, for presentations, is in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The images in [docs/screenshots](docs/screenshots) are 1920x1080 PNGs (except the two raw phone captures). The conversations shown are real replies from the default local model.
+
+### Meet Walt, the preloaded character
+
+A fresh install starts with **Walt Brooks**, a fictional 78-year-old retired Air Force mechanic and shop teacher from Macon, Georgia, talking with his granddaughter Maya. He ships with a portrait and a complete knowledge base, so you can chat immediately and copy his files as a pattern for your own character.
+
+![Meet Walt](docs/screenshots/00-meet-walt.png)
+
+### 1. Start the server and open the home page
+
+Run the installer (below) and open `http://localhost:8000`.
+
+![Home page](docs/screenshots/01-home.png)
+
+### 2. Write the character sheet
+
+Open **Admin**. The sheet says who the character is, how they speak, what they want, what they won't discuss, and who they are talking to. To add a character, pick a template under **New character** and press **Create from template**. **Make active** chooses the default character for chat and the dashboard.
+
+![Admin: cast list and Walt's character sheet](docs/screenshots/02-character-sheet.png)
+
+### 3. Fill the knowledge base
+
+Below the sheet is the **Knowledge base**: five documents, written in the character's own words, one topic per heading. Each heading becomes a memory the actor can recall on its own.
+
+![Admin: knowledge base editor on the Stories tab](docs/screenshots/03-knowledge-base.png)
+
+### 4. Ask for a story
+
+Open **Chat**. Asked about his first Christmas away from home, Walt tells the cookie tin story from his knowledge base, and remembers it on the next question.
+
+![Walt tells the cookie tin story](docs/screenshots/04-chat-story.png)
+
+### 5. Limits and boundaries
+
+Walt declines topics listed under **Boundaries** ("that's grown-up business") and says he doesn't recall when a fact is not in his knowledge base, instead of making one up.
+
+![Walt declines a money question and says he doesn't recall a name](docs/screenshots/05-chat-limits.png)
+
+### 6. Any character, any world
+
+The same engine plays other kinds of character. A historical character answers from its own era and worldview.
+
+![Chat with a historical character](docs/screenshots/06-chat-historical.png)
+
+### 7. Direct the scene
+
+Type a **director's note** under the message box. Here the captain was told he is secretly worried about fuel: he deflects when asked what is wrong. A link such as `/chat?character=captain-idris-kell` opens straight into a character.
+
+![Chat with a fictional character and a director's note](docs/screenshots/07-chat-fictional.png)
+
+### 8. Inspect what a character knows
+
+The **Dashboard** shows the active character's memory counts, timeline and conversation totals, and exports data.
+
+![Dashboard](docs/screenshots/08-dashboard.png)
+
+### 9. Take it mobile
+
+The Flutter app connects to your server over the local network. Tap the masks icon to switch characters; hold the button to speak.
+
+![Mobile app: chat and character picker](docs/screenshots/11-mobile-slide.png)
+
+---
+
+## System Requirements
+
+The default model, `gemma4:e2b-it-qat`, is a 4.3 GB download. On Apple Silicon it was measured using about 4.6 GB of memory at the default 8K context, plus about 0.4 GB for the embedding model. The other figures below are estimates, not measurements.
+
+| | Minimum (text chat) | Recommended (with voice) |
+|---|---|---|
+| **Mac** | Apple Silicon (M1 or later), 8 GB memory | Apple Silicon, 16 GB memory |
+| **Windows PC** | 64-bit Windows 10 or 11, 4-core CPU with AVX2, 8 GB RAM. No GPU needed, but replies are slow on CPU. | 16 GB RAM and an NVIDIA GPU with 6 GB+ VRAM |
+| **Free disk space** | 8 GB | 15 GB |
+| **Software** | Python 3.10+, a current release of [Ollama](https://ollama.com) | Same |
+| **Mobile app (optional)** | iOS 15+ or Android, on the same network as the server | Same |
+
+Notes:
+
+- Intel Macs run on CPU only and are slow; they are not recommended.
+- Voice cloning (Chatterbox) loads a second model. On 8 GB machines, expect to use text chat only.
+- To lower memory use, reduce **Context length** or switch **Ollama model** to something smaller (for example `gemma3:1b`, which is text-only) under **Admin > Engine**.
+- Linux works with the same requirements as Windows.
 
 ---
 
@@ -54,11 +143,11 @@ This repository contains the open-source implementation of the Neurolous Agent f
 
 ### Quick Install (Recommended)
 
-The installer script automatically detects your OS, installs all dependencies, pulls the AI models, and launches the app in your browser.
+The installer detects your OS, installs dependencies, pulls the AI models, and opens the app in your browser.
 
 ```bash
-git clone https://github.com/arvelchappell3/neurolous-griefbot.git
-cd neurolous-griefbot
+git clone https://github.com/arvelchappell3/neurolous-character-actor.git
+cd neurolous-character-actor
 ```
 
 **macOS / Linux:**
@@ -77,11 +166,11 @@ The script will:
 3. Create a Python virtual environment and install dependencies
 4. Launch the backend server and open `http://localhost:8000` in your browser
 
-> **Note:** On macOS, [Homebrew](https://brew.sh) is required for automatic Python/Ollama installation. On subsequent runs, the script reuses the existing environment and skips downloads.
+Walt, the demo character, is created on first start so you can chat immediately.
+
+> **Note:** On macOS, [Homebrew](https://brew.sh) is required for automatic Python/Ollama installation. On later runs, the script reuses the existing environment and skips downloads.
 
 ### Manual Setup
-
-If you prefer to install manually, follow the steps below.
 
 <details>
 <summary>Click to expand manual setup instructions</summary>
@@ -89,89 +178,41 @@ If you prefer to install manually, follow the steps below.
 #### Prerequisites
 
 1. **Python 3.10+** - [Download Python](https://www.python.org/downloads/)
-2. **Ollama** - [Download Ollama](https://ollama.ai/)
+2. **Ollama** - [Download Ollama](https://ollama.com/)
 3. **Git** - [Download Git](https://git-scm.com/)
 
 #### Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/arvelchappell3/neurolous-griefbot.git
-cd neurolous-griefbot
+git clone https://github.com/arvelchappell3/neurolous-character-actor.git
+cd neurolous-character-actor
 ```
 
-#### Step 2: Set Up Ollama
-
-Install and start Ollama, then pull the required models:
+#### Step 2: Pull the Models
 
 ```bash
-# Pull the LLM model
-ollama pull gemma3:4b-it-qat
-
-# Pull the embedding model
+ollama pull gemma4:e2b-it-qat
 ollama pull nomic-embed-text
 ```
 
-Verify Ollama is running:
+The server asks Ollama for an 8K context window on every request, so you do not need to change Ollama's own context setting. To change it, use **Admin > Engine > Context length**.
 
-```bash
-ollama list
-```
-
-**Important: Configure Context Window**
-
-By default, Ollama uses a 2048 token context window. For better conversation quality, increase this to 8192 or higher:
-
-1. Open **Ollama** settings (click the Ollama icon in the menu bar)
-2. Go to **Settings** > **Model Options**
-3. Set **Context Length** to `128k` (or higher based on your RAM)
-
-Alternatively, set it via environment variable before starting Ollama:
-
-```bash
-export OLLAMA_NUM_CTX=8192
-ollama serve
-```
-
-Or create a custom Modelfile:
-
-```bash
-# Create a Modelfile
-echo 'FROM gemma3:4b-it-qat
-PARAMETER num_ctx 8192' > Modelfile
-
-# Create custom model with larger context
-ollama create gemma3-8k -f Modelfile
-```
-
-#### Step 3: Create a Virtual Environment
+#### Step 3: Create a Virtual Environment and Install
 
 ```bash
 cd backend
-
-# Create virtual environment
 python3 -m venv venv
-
-# Activate virtual environment
-# On macOS/Linux:
-source venv/bin/activate
-
-# On Windows:
-# venv\Scripts\activate
-```
-
-#### Step 4: Install Dependencies
-
-```bash
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-#### Step 5: Run the Server
+#### Step 4: Run the Server
 
 ```bash
 python main.py
 ```
 
-The server will start on `http://localhost:8000`.
+The server starts on `http://localhost:8000`.
 
 </details>
 
@@ -179,61 +220,74 @@ The server will start on `http://localhost:8000`.
 
 | URL | Description |
 |-----|-------------|
-| `http://localhost:8000` | Home Page |
-| `http://localhost:8000/dashboard` | Implementation Dashboard |
-| `http://localhost:8000/admin` | Persona Configuration Panel |
+| `http://localhost:8000` | Home page |
+| `http://localhost:8000/chat` | Chat with a character |
+| `http://localhost:8000/admin` | Cast, character sheets, memories, voice, engine settings |
+| `http://localhost:8000/dashboard` | Memory statistics, timeline and exports |
 
 ---
 
 ## Configuration
 
-### Persona Setup
+### The Character Sheet
 
-1. Navigate to `http://localhost:8000/admin`
-2. Fill in the persona details:
-   - **Deceased Name**: The name of the person being simulated
-   - **User Name**: Your name (the person interacting)
-   - **Relationship**: How you relate to the persona
-   - **Personality Traits**: Key characteristics
-   - **Philosophy**: Core beliefs and values
-   - **Achievements**: Notable life accomplishments
-3. Click **Save Configuration**
+| Field | What to write |
+|-------|---------------|
+| **Name / Kind** | Who they are, and whether they are original, fictional, historical or a memorial |
+| **Role** | One line: "Night-shift lighthouse keeper on a remote northern island" |
+| **Backstory** | Life history, key events, achievements |
+| **Personality** | Temperament, habits, quirks |
+| **Speech style** | Vocabulary, rhythm, catchphrases |
+| **Worldview** | Beliefs, values, philosophy |
+| **Motivations** | What they want and what they fear |
+| **Current situation** | Where and when they are right now |
+| **Knowledge limits** | What they would not know about |
+| **Boundaries** | Topics they will not discuss |
+| **Example lines** | Things they would actually say, one per line |
+| **Scene partner** | Your name, what the character calls you, and who you are to them |
 
-### Example Files
+Starter sheets for each kind are in `backend/character_templates/`.
 
-The repository includes example files to help you get started:
+### The Knowledge Base
 
-| File | Description |
-|------|-------------|
-| `backend/config/persona.example.json` | Example persona configuration |
-| `backend/data/facts.example.csv` | Example facts/memories CSV |
-| `backend/data/philosophy.example.txt` | Example philosophy document |
+Edit it under **Admin > Knowledge base**. It is five plain-text documents per character, stored in `backend/characters/<id>/knowledge/`:
 
-Copy and modify these files to create your own persona.
+| Document | What goes in it | Format |
+|----------|-----------------|--------|
+| **Life timeline** | Dated facts: born, enlisted, married, retired | One fact per line, starting with the year |
+| **Stories** | 8 to 12 short first-person stories of 100 to 200 words | One story per heading |
+| **People** | Who each person is and how the character talks to them | One person per heading |
+| **Places and objects** | The houses, rooms and keepsakes that matter | One per heading |
+| **Sayings** | The character's phrases and how they use them | One per heading |
 
-### Knowledge Ingestion
+How to write it:
 
-Upload data to build the persona's memory:
+- First person, in the character's own words, because the model copies the voice of its sources.
+- Specific names, dates and details in place of adjectives.
+- One topic per heading, so the right passage is easy to retrieve.
+- Leave out anything the character should never share. List what they refuse to discuss under **Boundaries** on the sheet.
 
-**Facts (CSV)**
-- Navigate to Admin > Knowledge Ingestion
-- Upload a CSV file with columns: `text_chunk`, `year` (optional)
-- Each row becomes a retrievable memory
-- See `backend/data/facts.example.csv` for format
+Each heading (or timeline line) becomes one entry. During a conversation the four most relevant entries are recalled. Walt's complete knowledge base is in `backend/character_templates/walt/knowledge/` as a worked example.
 
-**Philosophy (PDF/TXT)**
-- Upload books, journals, or writings
-- Documents are chunked and indexed for RAG
-- See `backend/data/philosophy.example.txt` for format
+**The nine questions.** If you build a character from the actor's nine questions, they map onto the sheet like this: *Who am I?* is Role, Personality and Worldview. *What time is it, where am I, what surrounds me?* are Current situation plus the Places and objects document. *Given circumstances* is Backstory and the Life timeline. *Relationships* is the People document and Scene partner. *What do I want?* is Motivations. *What's in my way?* is Boundaries and Knowledge limits. *What do I do?* is Speech style and Example lines.
 
-### Voice Cloning (Optional)
+**Bulk uploads.** You can also import a facts CSV (columns `text_chunk`, optional `year`; see `data/facts.example.csv`) or a long PDF/TXT such as a book or journal (see `data/writings.example.txt`) under **Admin > Portrait, voice and bulk uploads**.
 
-To enable voice synthesis:
+### Portrait (Optional)
 
-1. Record a 7-second WAV file of the person speaking
-2. Place it at: `../VoiceCloning/voice_samples/`
-3. Update the filename in `main.py` if needed
-4. Restart the server
+Upload a PNG, JPEG or WebP under **Admin > Portrait, voice and bulk uploads**. Use only images you have the rights to.
+
+### Voice (Optional)
+
+Upload about 7 seconds of clear speech as a WAV file under **Admin > Portrait, voice and bulk uploads**. Each character keeps its own sample. Without a sample, the voice engine's default voice is used.
+
+### Engine Settings
+
+**Admin > Engine** sets the Ollama model, how many past turns the actor keeps in mind, the context length, and whether the model thinks before speaking. Settings are stored in `backend/config/settings.json`.
+
+### Upgrading from the Griefbot
+
+On first start, an existing `backend/config/persona.json` is converted into a memorial character. Its ingested memories, conversation history and voice sample stay attached to it, and the old file is renamed to `persona.json.migrated`.
 
 ---
 
@@ -244,7 +298,7 @@ The mobile client is located in the `/mobile` directory.
 ### Prerequisites
 
 - [Flutter SDK](https://flutter.dev/docs/get-started/install) (3.0+)
-- Xcode (for iOS) or Android Studio (for Android)
+- Xcode (for iOS, deployment target iOS 15 or later) or Android Studio (for Android)
 
 ### Platform Requirements
 
@@ -325,7 +379,8 @@ Before running on an Android device:
 
 1. Open the app
 2. Tap the Settings icon (gear) in the top right
-3. Enter your Mac's local network IP address
+3. Enter your computer's local network IP address
+4. If you have more than one character, tap the masks icon in the top bar to switch
 
 **Finding your Mac's IP:**
 ```bash
@@ -343,46 +398,67 @@ Or visit `http://localhost:8000/dashboard` and go to the **Client App** tab - th
 
 ## API Endpoints
 
+Endpoints that work on a character accept an optional `character_id` and default to the active character.
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/chat/text` | POST | Send text message, receive streamed response |
-| `/chat/image` | POST | Send image + message for analysis |
-| `/voice/generate` | GET | Generate TTS audio from text |
-| `/stats` | GET | Get knowledge base statistics |
-| `/server/ip` | GET | Get server's local network IP address |
-| `/knowledge/facts` | GET | Retrieve timeline data |
-| `/knowledge/export/csv` | GET | Export knowledge base as CSV |
-| `/history/export/evals` | GET | Export chat history as JSON |
-| `/admin` | GET | Admin configuration page |
-| `/admin/update` | POST | Update persona configuration |
-| `/admin/upload_csv` | POST | Ingest facts CSV |
-| `/admin/upload_philosophy` | POST | Ingest philosophy document |
+| `/api/characters` | GET, POST | List the cast; create a character (optionally from a `template`) |
+| `/api/characters/{id}` | GET, PUT, DELETE | Read, edit or delete a character (delete also removes its memories, voice and history) |
+| `/api/characters/{id}/activate` | POST | Make a character the default |
+| `/api/characters/{id}/voice` | POST | Upload a WAV voice sample |
+| `/api/characters/{id}/avatar` | GET, POST | Read or upload a portrait |
+| `/api/characters/{id}/knowledge` | GET | The five knowledge documents and entry counts |
+| `/api/characters/{id}/knowledge/{category}` | PUT | Save one knowledge document (`timeline`, `stories`, `people`, `places`, `sayings`) |
+| `/api/templates` | GET | List starter templates |
+| `/api/settings` | GET, PUT | Read or change engine settings |
+| `/api/history` | GET | Recent conversation turns |
+| `/chat/text` | POST | Send `message` (and optional `direction`), receive a streamed reply |
+| `/chat/image` | POST | Send an image and a message |
+| `/voice/generate` | GET | Generate speech for `text` in the character's voice |
+| `/stats` | GET | Memory and conversation counts |
+| `/knowledge/facts` | GET | Timeline of facts |
+| `/knowledge/export/csv` | GET | Export memories as CSV |
+| `/history/export/evals` | GET | Export conversations as JSON |
+| `/admin/upload_csv` | POST | Ingest a facts CSV |
+| `/admin/upload_document` | POST | Ingest a PDF or text document |
+| `/server/ip` | GET | The server's local network address |
 
 ---
 
 ## Project Structure
 
 ```
-neurolous-bot/
+neurolous-character-actor/
 ├── backend/
-│   ├── main.py                 # FastAPI server
-│   ├── index.html              # Home page
+│   ├── main.py                 # FastAPI server and routes
+│   ├── characters.py           # Character sheets, storage, settings, migration
+│   ├── acting.py               # Prompt building (the acting engine)
+│   ├── knowledge.py            # Knowledge base documents and parsing
+│   ├── character_templates/    # Starter characters; walt/ has a portrait and full knowledge base
+│   ├── admin.html, chat.html, index.html
 │   ├── neurolous_implementation_guide.html  # Dashboard
-│   ├── config/
-│   │   └── persona.json        # Persona configuration
-│   ├── static/
-│   │   ├── icon.png
-│   │   └── logo.png
+│   ├── tests/                  # pytest suite
+│   ├── characters/             # Your cast (generated, not committed)
+│   ├── config/settings.json    # Engine settings (generated)
 │   ├── chroma_db/              # Vector database (generated)
 │   ├── conversation_history.db # SQLite history (generated)
 │   └── requirements.txt
-├── mobile/
-│   ├── pubspec.yaml            # Flutter dependencies
-│   └── lib/
-│       └── main.dart           # Flutter app source
-├── CLAUDE.md                   # Development task tracking
+├── data/                       # Example facts and writings
+├── docs/                       # Walkthrough and screenshots
+├── mobile/                     # Flutter app
+├── CLAUDE.md
 └── README.md
 ```
+
+## Development
+
+```bash
+cd backend
+pip install pytest httpx
+python -m pytest tests -q
+```
+
+The tests replace the model with a fake, so they run without Ollama.
 
 ---
 
@@ -393,21 +469,24 @@ neurolous-bot/
 ```bash
 # Check if Ollama is running
 curl http://localhost:11434/api/tags
-
-# Restart Ollama
-ollama serve
 ```
 
-### Voice Engine Not Loading
+If chat replies fail with a model error, update Ollama to a current release and run `ollama pull gemma4:e2b-it-qat` again.
 
-- Ensure PyTorch is installed correctly for your system
-- Check that the Chatterbox model can be downloaded
-- Verify sufficient disk space and RAM
+### Replies Are Slow or the Machine Runs Out of Memory
+
+Lower **Context length**, turn off **Think before speaking**, or choose a smaller model under **Admin > Engine**.
+
+### Voice Not Working
+
+- The voice engine loads the first time you press **Play voice**, which can take a while
+- Ensure PyTorch and `chatterbox-tts` installed correctly
+- Verify sufficient disk space and memory
 
 ### Mobile App Can't Connect
 
 - Ensure both devices are on the same network
-- Use the Mac's local IP, not `localhost`
+- Use the computer's local IP, not `localhost`
 - Check firewall settings allow port 8000
 
 ---
@@ -420,4 +499,4 @@ This project is open source under the MIT License.
 
 ## Contributing
 
-Contributions are welcome! 
+Contributions are welcome!

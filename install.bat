@@ -90,12 +90,12 @@ echo [OK]    Ollama is running.
 REM --- Pull models ---
 echo [INFO]  Checking required Ollama models...
 
-ollama list 2>nul | findstr /i "gemma3" >nul 2>&1
+ollama list 2>nul | findstr /i /c:"gemma4:e2b-it-qat" >nul 2>&1
 if errorlevel 1 (
-    echo [INFO]  Pulling model: gemma3:4b-it-qat (this may take a few minutes)...
-    ollama pull gemma3:4b-it-qat
+    echo [INFO]  Pulling model: gemma4:e2b-it-qat (this may take a few minutes)...
+    ollama pull gemma4:e2b-it-qat
 ) else (
-    echo [OK]    Model already pulled: gemma3:4b-it-qat
+    echo [OK]    Model already pulled: gemma4:e2b-it-qat
 )
 
 ollama list 2>nul | findstr /i "nomic-embed-text" >nul 2>&1
@@ -140,16 +140,13 @@ echo.
 echo ========================================================
 echo.
 
-REM --- Ensure persona config ---
-if not exist "%BACKEND_DIR%\config\persona.json" (
-    if exist "%BACKEND_DIR%\config\persona.example.json" (
-        copy "%BACKEND_DIR%\config\persona.example.json" "%BACKEND_DIR%\config\persona.json" >nul
-        echo [INFO]  Created persona.json from example template.
-    ) else (
-        echo [WARN]  No persona.json found. Configure via Admin at http://localhost:8000/admin
-    )
+REM --- Report character setup ---
+if exist "%BACKEND_DIR%\characters\" (
+    echo [OK]    Existing characters found.
+) else if exist "%BACKEND_DIR%\config\persona.json" (
+    echo [INFO]  Found a persona from an older version. It will be converted to a character on first start.
 ) else (
-    echo [OK]    Persona config found.
+    echo [INFO]  A starter character will be created on first start. Build your cast at http://localhost:8000/admin
 )
 
 echo.

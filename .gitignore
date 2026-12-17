@@ -7,6 +7,12 @@
 # -----------------------------------------------------------------------------
 # Persona configuration (contains personal info about the deceased)
 backend/config/persona.json
+backend/config/persona.json.migrated
+backend/config/settings.json
+
+# Characters (sheets and voice samples may describe real people)
+backend/characters/
+backend/philosophy.txt
 
 # Conversation history database
 backend/conversation_history.db
